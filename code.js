@@ -115,17 +115,18 @@ function removeCursors() {
 
 // Notes stay out of the document. They live in the storage of the plugin on this computer, one list for each page.
 // shortcut: the list is local to one person, move it to pluginData on the page if a team must share it.
-var notes = [], fixes = [], notesReady;
+var notes = [], fixes = [], kept = [], notesReady;
+var KINDS = ['notes', 'fixes', 'kept'];
 function storeKey(kind) { return kind + ':' + figma.root.name + ':' + figma.currentPage.id; }
-function showNotes() { figma.ui.postMessage({ type: 'notes', notes: notes, fixes: fixes }); }
+function showNotes() { figma.ui.postMessage({ type: 'notes', notes: notes, fixes: fixes, kept: kept }); }
 function saveNotes() {
-  figma.clientStorage.setAsync(storeKey('notes'), notes);
-  figma.clientStorage.setAsync(storeKey('fixes'), fixes);
+  var all = [notes, fixes, kept];
+  KINDS.forEach(function (k, i) { figma.clientStorage.setAsync(storeKey(k), all[i]); });
   showNotes();
 }
 function loadNotes() {
-  notesReady = Promise.all([figma.clientStorage.getAsync(storeKey('notes')), figma.clientStorage.getAsync(storeKey('fixes'))])
-    .then(function (r) { notes = r[0] || []; fixes = r[1] || []; showNotes(); });
+  notesReady = Promise.all(KINDS.map(function (k) { return figma.clientStorage.getAsync(storeKey(k)); }))
+    .then(function (r) { notes = r[0] || []; fixes = r[1] || []; kept = r[2] || []; showNotes(); });
 }
 loadNotes();
 figma.on('currentpagechange', loadNotes);
@@ -270,24 +271,60 @@ function removeOverlay(fid) {
   if (l) l.children.filter(function (n) { return fid ? n.name === 'fix:' + fid : n.name.indexOf('fix:') === 0; }).forEach(function (n) { n.remove(); });
 }
 
-async function undoFix(fid) {
-  await notesReady;
-  var f = fixes.filter(function (x) { return x.fid === fid; })[0];
-  if (!f) return;
+// A fix leaves the list when the user keeps or reverts it. An After copy with no open fixes left has done its job.
+function closeFix(f) {
+  removeOverlay(f.fid);
+  fixes = fixes.filter(function (x) { return x !== f; });
+  if (f.after && !fixes.some(function (x) { return x.after === f.after; })) {
+    var a = figma.currentPage.findChild(function (n) { return n.id === f.after; });
+    if (a) a.remove();
+  }
+}
+function findFix(fid) { return fixes.filter(function (x) { return x.fid === fid; })[0]; }
+
+// Revert: put the value back in the After copy. The original was never changed.
+async function revertFix(f) {
   var n = await figma.getNodeByIdAsync(f.id), keys = Object.keys(f.undo).reverse();
   for (var i = 0; n && i < keys.length; i++) await setValue(n, keys[i], f.undo[keys[i]]);
-  removeOverlay(fid);
-  fixes = fixes.filter(function (x) { return x !== f; });
-  saveNotes();
+  closeFix(f);
 }
 
-async function deleteFixes() {
-  await notesReady;
-  figma.currentPage.children.filter(isAfter).forEach(function (n) { n.remove(); });
-  removeOverlay();
-  fixes = [];
-  saveNotes();
+// Keep: write the same values to the original layer. This is the only place the original design changes.
+async function keepFix(f) {
+  var n = f.orig ? await figma.getNodeByIdAsync(f.orig) : null;
+  if (!n) throw new Error('The original layer for "' + f.layer + '" was not found. Revert this fix and run Fix again.');
+  var keys = Object.keys(f.set), back = {};
+  for (var i = 0; i < keys.length; i++) back[keys[i]] = await setValue(n, keys[i], f.set[keys[i]]);
+  kept.push({ kid: f.fid, agent: f.agent, id: n.id, layer: n.name, text: f.text, changes: f.changes, back: back, at: Date.now() });
+  closeFix(f);
 }
+
+// Put back: undo a kept change on the original.
+async function putBack(kid) {
+  var k = kept.filter(function (x) { return x.kid === kid; })[0];
+  if (!k) return;
+  var n = await figma.getNodeByIdAsync(k.id), keys = Object.keys(k.back).reverse();
+  if (!n) throw new Error('That layer is no longer in the file.');
+  for (var i = 0; i < keys.length; i++) await setValue(n, keys[i], k.back[keys[i]]);
+  kept = kept.filter(function (x) { return x !== k; });
+}
+
+var ACTIONS = {
+  keepFix: function (m) { var f = findFix(m.fid); return f && keepFix(f); },
+  revertFix: function (m) { var f = findFix(m.fid); return f && revertFix(f); },
+  keepAll: async function () { // one that fails must not stop the rest
+    var list = fixes.slice(), failed = 0;
+    for (var i = 0; i < list.length; i++) { try { await keepFix(list[i]); } catch (e) { failed++; } }
+    if (failed) figma.notify('Figma Bridge: ' + failed + ' fixes could not be kept. They are still in the list.');
+  },
+  revertAll: async function () {
+    figma.currentPage.children.filter(isAfter).forEach(function (n) { n.remove(); });
+    removeOverlay();
+    fixes = [];
+  },
+  putBack: function (m) { return putBack(m.kid); },
+  clearKept: function () { kept = []; }
+};
 
 var DETAIL = ['name', 'type', 'visible', 'opacity', 'x', 'y', 'width', 'height', 'rotation', 'cornerRadius',
   'fills', 'strokes', 'strokeWeight', 'effects', 'layoutMode', 'itemSpacing', 'paddingLeft', 'paddingRight',
@@ -387,9 +424,14 @@ var OPS = {
     keys.forEach(function (k) { if (!WORDS[k]) throw new Error('cannot set "' + k + '". You can set: ' + Object.keys(WORDS).join(', ')); });
     var node = await onPage(c.id);
     await fontReady; await notesReady;
-    var top = topOf(node);
-    // An id from inside an After copy is used as it is.
-    var target = isAfter(top) ? node : twin(top, node, ensureAfter(top));
+    var top = topOf(node), target, orig, after;
+    if (isAfter(top)) { // the agent gave an id from inside an After copy: find the original the other way
+      target = node; after = top;
+      var origTop = await figma.getNodeByIdAsync(top.getPluginData('afterOf'));
+      try { orig = origTop ? twin(top, node, origTop) : null; } catch (e) { orig = null; }
+    } else {
+      after = ensureAfter(top); target = twin(top, node, after); orig = node;
+    }
     var undo = {}, lines = [];
     for (var i = 0; i < keys.length; i++) {
       var old = await setValue(target, keys[i], c.set[keys[i]]);
@@ -398,14 +440,15 @@ var OPS = {
     }
     var fid = Date.now() + '-' + fixes.length, why = c.text ? String(c.text).slice(0, 300) : '';
     await callout(fid, target, lines, why);
-    fixes.push({ fid: fid, agent: c.agent, id: target.id, layer: target.name, text: why, changes: lines, undo: undo });
+    fixes.push({ fid: fid, agent: c.agent, id: target.id, layer: target.name, text: why, changes: lines, undo: undo,
+      set: c.set, orig: orig ? orig.id : null, after: after.id });
     saveNotes();
     return { after: target.id, changed: lines };
   },
 
   clear: async function (c) {
     await notesReady;
-    var before = notes.length;
+    var before = notes.length; // fixes and the kept history are not touched here
     notes = c.all ? [] : notes.filter(function (n) { return n.agent !== c.agent; });
     saveNotes();
     var l = figma.currentPage.findChild(isLayer), cursors = 0;
@@ -429,9 +472,10 @@ figma.ui.onmessage = function (msg) {
     return figma.ui.postMessage(t);
   }
   if (msg.type === 'sweep') return removeCursors();
-  if (msg.type === 'undoFix' || msg.type === 'deleteFixes') {
-    queue = queue.then(function () { return msg.type === 'undoFix' ? undoFix(msg.fid) : deleteFixes(); })
-      .catch(function (e) { figma.notify('Figma Bridge: ' + ((e && e.message) || e)); });
+  if (Object.prototype.hasOwnProperty.call(ACTIONS, msg.type)) { // buttons in the window, in the same queue as agent commands
+    queue = queue.then(function () { return notesReady; }).then(function () { return ACTIONS[msg.type](msg); })
+      .catch(function (e) { figma.notify('Figma Bridge: ' + ((e && e.message) || e)); })
+      .then(saveNotes);
     return;
   }
   if (msg.type === 'focus') { // a click on a note in the window

@@ -25,14 +25,14 @@
   .bar button { padding: 4px 8px; font-weight: 500; }
   .bar .primary { font-weight: 600; margin-right: auto; }
   ul { list-style: none; margin: 8px 0 0; padding: 0; height: 236px; overflow-y: auto; }
-  li { display: flex; gap: 6px; align-items: flex-start; margin-bottom: 6px; }
+  li { display: flex; gap: 4px; align-items: flex-start; margin-bottom: 6px; }
   li.empty { display: block; opacity: 0.6; }
   .go { flex: 1; text-align: left; font-weight: 400; padding: 8px 10px; border-left-width: 3px; }
   .go:hover { background: var(--figma-color-bg-hover, #f3f3f3); }
   .go b, .go .change { display: block; }
   .go .change { color: #14995c; font-weight: 600; }
   .go small { opacity: 0.6; font-size: 11px; }
-  .undo { padding: 4px 8px; font-weight: 500; }
+  .undo { padding: 4px 7px; font-weight: 500; white-space: nowrap; }
 </style>
 
 <div role="status"><span id="dot"></span><span id="state">Waiting for relay on :4949…</span></div>
@@ -51,6 +51,7 @@
 <div role="tablist">
   <button role="tab" id="tab-notes" aria-selected="true" aria-controls="panel-notes">Notes</button>
   <button role="tab" id="tab-fixes" aria-selected="false" aria-controls="panel-fixes">Fixes</button>
+  <button role="tab" id="tab-kept" aria-selected="false" aria-controls="panel-kept">Kept</button>
 </div>
 <div role="tabpanel" id="panel-notes" aria-labelledby="tab-notes">
   <div class="bar">
@@ -62,9 +63,16 @@
 </div>
 <div role="tabpanel" id="panel-fixes" aria-labelledby="tab-fixes" hidden>
   <div class="bar">
-    <button id="delete">Delete all fixes</button>
+    <button id="keepall" class="primary">Keep all</button>
+    <button id="delete">Revert all</button>
   </div>
   <ul id="fixes"></ul>
+</div>
+<div role="tabpanel" id="panel-kept" aria-labelledby="tab-kept" hidden>
+  <div class="bar">
+    <button id="clearkept">Clear history</button>
+  </div>
+  <ul id="kept"></ul>
 </div>
 
 <script>
@@ -73,7 +81,7 @@
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
   const toPlugin = (m) => parent.postMessage({ pluginMessage: m }, '*');
   const api = (path, opts) => fetch(BASE + path, opts).then((r) => r.json()).catch(() => null);
-  let count = 0, running = false, watcher, notes = [], fixes = [];
+  let count = 0, running = false, watcher, notes = [], fixes = [], kept = [];
 
   function set(on) {
     $('dot').className = on ? 'on' : '';
@@ -81,13 +89,14 @@
   }
 
   function tab(name) {
-    for (const t of ['notes', 'fixes']) {
+    for (const t of ['notes', 'fixes', 'kept']) {
       $('tab-' + t).setAttribute('aria-selected', t === name);
       $('panel-' + t).hidden = t !== name;
     }
   }
   $('tab-notes').onclick = () => tab('notes');
   $('tab-fixes').onclick = () => tab('fixes');
+  $('tab-kept').onclick = () => tab('kept');
 
   function config() {
     const agents = Math.min(12, Math.max(1, Math.round(+$('agents').value) || 8));
@@ -131,7 +140,9 @@
     start({ ids, mode: 'fix', ...config() });
   };
   $('clear').onclick = () => toPlugin({ id: 'ui', cmd: { op: 'clear', all: true } });
-  $('delete').onclick = () => toPlugin({ type: 'deleteFixes' });
+  $('delete').onclick = () => toPlugin({ type: 'revertAll' });
+  $('keepall').onclick = () => toPlugin({ type: 'keepAll' });
+  $('clearkept').onclick = () => toPlugin({ type: 'clearKept' });
   $('copy').onclick = () => {
     // navigator.clipboard is blocked in plugin windows, so copy through a hidden field.
     const t = el('textarea');
@@ -153,27 +164,35 @@
   }
 
   function render(m) {
-    notes = m.notes; fixes = m.fixes || [];
+    notes = m.notes; fixes = m.fixes || []; kept = m.kept || [];
     $('tab-notes').textContent = notes.length ? 'Notes (' + notes.length + ')' : 'Notes';
     $('tab-fixes').textContent = fixes.length ? 'Fixes (' + fixes.length + ')' : 'Fixes';
     $('copy').disabled = $('clear').disabled = !notes.length;
     $('fix').disabled = running || !notes.length;
-    $('delete').disabled = !fixes.length;
+    $('tab-kept').textContent = kept.length ? 'Kept (' + kept.length + ')' : 'Kept';
+    $('delete').disabled = $('keepall').disabled = !fixes.length;
+    $('clearkept').disabled = !kept.length;
 
-    const nl = $('notes'), fl = $('fixes');
-    nl.textContent = fl.textContent = '';
+    const nl = $('notes'), fl = $('fixes'), kl = $('kept');
+    nl.textContent = fl.textContent = kl.textContent = '';
+    const act = (li, label, title, msg, cls) => { const b = el('button', 'undo' + (cls || ''), label); b.title = title; b.onclick = () => toPlugin(msg); li.appendChild(b); };
     if (!notes.length) nl.appendChild(el('li', 'empty', 'No notes yet. Agents add them here as they work. Select a note to jump to its layer.'));
     for (const n of notes) nl.appendChild(row(n, n.color, [document.createTextNode(n.text + ' ')]));
-    if (!fixes.length) fl.appendChild(el('li', 'empty', 'No fixes yet. Fix all writes each change to an After copy of your frame, so the original stays as it is.'));
+    if (!fixes.length) fl.appendChild(el('li', 'empty', 'No open fixes. Fix all writes each change to an After copy. Keep a fix to apply it to your original, or revert it.'));
     for (const f of fixes) {
       const li = row(f, '#14995c', [...f.changes.map((c) => el('span', 'change', c)), document.createTextNode(f.text + ' ')]);
-      const undo = el('button', 'undo', 'Undo');
-      undo.title = 'Put this value back and remove its arrow';
-      undo.onclick = () => toPlugin({ type: 'undoFix', fid: f.fid });
-      li.appendChild(undo);
+      act(li, 'Keep', 'Apply this change to your original layer', { type: 'keepFix', fid: f.fid }, ' primary');
+      act(li, 'Revert', 'Drop this change. Your original stays as it is', { type: 'revertFix', fid: f.fid });
       fl.appendChild(li);
     }
-    nl.scrollTop = nl.scrollHeight; fl.scrollTop = fl.scrollHeight;
+    if (!kept.length) kl.appendChild(el('li', 'empty', 'Nothing kept yet. Every fix you keep is listed here, with a way to put it back.'));
+    for (const k of kept) {
+      const when = new Date(k.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+      const li = row({ ...k, agent: 'Kept ' + when + ', by ' + k.agent }, '#14995c', [...k.changes.map((c) => el('span', 'change', c)), document.createTextNode(k.text + ' ')]);
+      act(li, 'Put back', 'Undo this change on your original layer', { type: 'putBack', kid: k.kid });
+      kl.appendChild(li);
+    }
+    nl.scrollTop = nl.scrollHeight; fl.scrollTop = fl.scrollHeight; kl.scrollTop = kl.scrollHeight;
   }
 
   onmessage = async (e) => {
@@ -208,7 +227,7 @@
     }
   })();
 
-  render({ notes: [], fixes: [] });
+  render({ notes: [], fixes: [], kept: [] });
   toPlugin({ type: 'ready' });
   watch(); // picks a running job back up if the window was reopened
 </script>

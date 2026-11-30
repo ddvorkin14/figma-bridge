@@ -197,5 +197,12 @@ async function handler(req, res) {
 }
 
 // "localhost" can resolve to either loopback address, so listen on both. Never on a public interface.
-http.createServer(handler).listen(PORT, '127.0.0.1', () => console.log('figma-bridge relay on http://localhost:' + PORT));
+http.createServer(handler).listen(PORT, '127.0.0.1', () => console.log(`Figma Bridge relay is running on http://localhost:${PORT}
+
+First time? In Figma desktop:
+  1. Plugins > Development > Import plugin from manifest...
+  2. Pick this file: ${path.join(__dirname, 'manifest.json')}
+  3. Plugins > Development > Figma Bridge
+
+Leave this window open. Agent output shows up here.`));
 http.createServer(handler).listen(PORT, '::1').on('error', () => {});

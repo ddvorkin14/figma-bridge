@@ -4,9 +4,35 @@
 
 # Figma Bridge
 
-A Figma plugin that puts a team of AI agents inside your open file. You watch their cursors work through the design layer by layer. They tell you what is worth fixing, then build the fixed version next to the original, with an arrow on every change.
+A Figma plugin that puts a team of AI agents inside your open file. You watch their cursors work through the design layer by layer. They tell you what is worth fixing, then build the fixed version next to the original, with an arrow on every change. You keep the fixes you like, one click each.
 
 > **Status: early.** Every command and a real one-agent review have run in a live Figma file. Fix is the newest part and has had the least use. The pictures on this page are drawings of the plugin, not recordings.
+
+## Install
+
+Takes about two minutes. You need **Figma desktop**, **Node 18+**, and the [Claude Code](https://claude.com/claude-code) CLI signed in.
+
+**1. Paste this in your terminal**
+
+```sh
+gh repo clone ddvorkin14/figma-bridge && cd figma-bridge && node server.js
+```
+
+Leave it running. It prints the exact path you need for step 2.
+
+**2. Add the plugin in Figma desktop** (one time)
+
+**Plugins → Development → Import plugin from manifest…** and pick the `manifest.json` path the terminal printed.
+
+**3. Run it**
+
+Open any design file, then **Plugins → Development → Figma Bridge**. Green dot = ready. Select a frame and press **Analyze**.
+
+That's it. No `npm install`, no accounts, no config files.
+
+**Every day after:** `node server.js` in the `figma-bridge` folder, then run the plugin.
+
+**To update:** `git pull` in the folder, restart `node server.js`, and run the plugin again.
 
 ## The journey
 
@@ -34,46 +60,26 @@ Notes land in a list in the plugin window, never on your design. Select a note t
 
 **Fix all** sends the agents back in. They never touch your original. Each frame gets an **After** copy in its own area below your page, and every change gets a green outline plus a card with an arrow: what changed, from what to what, and why.
 
-### 5. Keep it or undo it
+### 5. Keep or revert
 
-The **Fixes** tab lists every write. **Undo** puts one value back and removes its arrow. **Delete all fixes** removes the After copies. Your original was never changed, so there is nothing else to clean up.
+The **Fixes** tab lists every proposed change, each with two buttons:
+
+- **Keep** applies that change to your original layer. This is the only moment your design is edited.
+- **Revert** drops it. Your original stays as it is.
+
+**Keep all** and **Revert all** do the whole list. Once every fix on a frame is decided, its After copy and arrows clean themselves up.
+
+### 6. Look back
+
+The **Kept** tab is the history: every fix you kept, what changed, and when. **Put back** undoes any one of them on the original.
 
 ## What you get
 
 | If you are | You get |
 |---|---|
 | **An engineer** | Design problems found before the ticket, not in the PR. Hand-drawn parts flagged with the Rosetta component to use. Exact values on every fix (`gap 12 → 16`, `fill #8DB8F2 → #1A5FD0`), so nothing is guessed from a screenshot. |
-| **A designer** | A second pair of eyes that reads every layer, in minutes. Proposed fixes you can see side by side, on a copy. You decide what stays, one fix at a time. |
-| **A PM** | A plain-language answer to "is this ready to build?". A list you can paste into a ticket. A before and after you can show in a review. |
-
-## What you need
-
-- Figma desktop (Mac)
-- Node 18 or newer
-- The [Claude Code](https://claude.com/claude-code) CLI (`claude`), signed in — Analyze and Fix run it
-- Or bring your own: any agent that can run `curl` can drive the bridge
-
-No `npm install`. There are no dependencies.
-
-## Set it up
-
-**1. Get the code and start the relay**
-
-```sh
-git clone git@github.com:ddvorkin14/figma-bridge.git
-cd figma-bridge
-node server.js
-```
-
-Leave that terminal open. The relay is the one thing that runs locally — it passes messages between your agents and Figma, and it starts the agents.
-
-**2. Add the plugin to Figma**
-
-In Figma desktop: **Plugins → Development → Import plugin from manifest…** and pick `manifest.json` from this folder. You do this once.
-
-**3. Run it**
-
-Open a design file, then **Plugins → Development → Figma Bridge**. A green dot means it reached the relay.
+| **A designer** | A second pair of eyes that reads every layer, in minutes. Proposed fixes you can see side by side, on a copy. You keep or revert each one, and nothing touches your design until you say so. |
+| **A PM** | A plain-language answer to "is this ready to build?". A list you can paste into a ticket. A before and after you can show in a review, and a history of what was accepted. |
 
 ## Settings
 
@@ -127,9 +133,9 @@ A Figma plugin can change the file but cannot open a network port. So the plugin
 
 ## Good to know
 
-- **Your original design is never edited.** Fixes go to After copies only.
-- **Notes and the fix list never touch the file.** They are saved on your computer, one list per page. Other people in the file do not see them — use **Copy all** to share.
-- **These things are real layers:** the After copies, the fix arrows and cards, and the cursors while agents work. Anyone in the file sees them. Cursors are removed when a run ends. The rest go with **Delete all fixes**.
+- **Your original design changes only when you press Keep.** Agents write to After copies and nothing else.
+- **Notes, the fix list and the kept history never touch the file.** They are saved on your computer, one list per page. Other people in the file do not see them — use **Copy all** to share.
+- **These things are real layers:** the After copies, the fix arrows and cards, and the cursors while agents work. Anyone in the file sees them. Cursors are removed when a run ends. An After copy goes once all its fixes are kept or reverted.
 - **Fix can change values, not structure.** Spacing, padding, size, position, corner radius, colour, text, text size. It cannot swap in a library component — that note stays for a person.
 - **Agents see the open page only.** Switch pages in Figma to move them.
 
@@ -149,7 +155,7 @@ A Figma plugin can change the file but cannot open a network port. So the plugin
 | `plugin did not answer in 30s` | Open **Plugins → Development → Show/Hide console** and look for an error |
 | `Could not start the claude CLI` | Install Claude Code and make sure `claude` runs in your terminal |
 | A run finishes at once with nothing new | Look at the relay terminal. Agent output and errors print there |
-| `the After copy no longer matches the original` | The original changed since the copy was made. **Delete all fixes**, then **Fix all** again |
+| `the After copy no longer matches the original` | The original changed since the copy was made. **Revert all**, then **Fix all** again |
 | `node is on page "…"` | Open that page in Figma, then retry |
 | Port 4949 is taken | Stop whatever is using it. The port is fixed in `manifest.json`, `ui.html`, and `server.js` |
 
@@ -162,7 +168,7 @@ node test.js   # checks the relay and the agent pool against a fake plugin and a
 | File | Job |
 |---|---|
 | `manifest.json` | What Figma imports |
-| `code.js` | Reads layers, draws cursors, writes fixes to After copies |
-| `ui.html` | Plugin window: settings, notes, fixes |
+| `code.js` | Reads layers, draws cursors, writes fixes to After copies, applies kept fixes to originals |
+| `ui.html` | Plugin window: settings, notes, fixes, kept history |
 | `server.js` | The relay, and the agent pool behind Analyze and Fix |
 | `AGENTS.md` | Brief for agents |
