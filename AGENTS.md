@@ -46,6 +46,7 @@ Each reply is JSON: `{"ok":true,"result":...}` or `{"ok":false,"error":"..."}`.
 curl -s localhost:4949/cmd -d '{"agent":"spacing","op":"fix","id":"12:48","set":{"paddingBottom":20},"text":"Bottom padding now matches the 20 on the other sides."}'
 ```
 
+`itemSpacing` and the padding keys work only on a frame with auto layout (`layoutMode` is not `NONE`).
 Use the id from the original design. The bridge finds the same node in the After copy.
 The user sees `text` on a card next to the After copy. Write one plain sentence.
 

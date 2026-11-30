@@ -208,6 +208,8 @@ async function setValue(n, key, value) {
     return old;
   }
   if (!(key in n) || n[key] === figma.mixed) throw new Error('cannot set ' + key + ' on this ' + n.type);
+  // Padding and gap do nothing without auto layout, so refuse a fix that would change nothing.
+  if ((key === 'itemSpacing' || key.indexOf('padding') === 0) && n.layoutMode === 'NONE') throw new Error('this frame has no auto layout, so ' + key + ' has no effect. Change x, y, width or height of the layers');
   if (typeof value !== 'number' || !isFinite(value)) throw new Error(key + ' must be a number');
   old = n[key];
   if (key === 'fontSize') await loadFonts(n);
