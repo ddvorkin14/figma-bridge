@@ -26,7 +26,7 @@ Leave it running. It prints the exact path you need for step 2.
 
 **3. Run it**
 
-Open any design file, then **Plugins → Development → Figma Bridge**. Green dot = ready. Select a frame and press **Analyze**.
+Open any design file, then **Plugins → Development → Figma Bridge**. Green dot = ready. Select a frame and press **Analyze selection**.
 
 That's it. No `npm install`, no accounts, no config files.
 
@@ -38,7 +38,7 @@ That's it. No `npm install`, no accounts, no config files.
 
 ### 1. Ask
 
-Open the plugin, select a frame, and say what you want in plain words. *"Is this ready to hand to engineering?"* Pick how many agents work at once.
+Open the plugin and select the layers you care about — one, or shift-click several. The window tells you exactly what will be reviewed, and agents look at those layers and nothing else. Select nothing to review the whole page. Then say what you want in plain words. *"Is this ready to hand to engineering?"* Pick how many agents work at once.
 
 ### 2. Analyze
 

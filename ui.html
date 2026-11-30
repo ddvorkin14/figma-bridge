@@ -15,7 +15,8 @@
   .run label { margin: 0; }
   .run input { width: 56px; }
   .run .primary { flex: 1; }
-  #job { margin-top: 10px; min-height: 16px; }
+  #scope { margin-top: 10px; }
+  #job { min-height: 16px; }
   #last { opacity: 0.6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   [role=tablist] { display: flex; gap: 16px; margin-top: 12px; border-bottom: 1px solid var(--figma-color-border, #ddd); }
@@ -43,9 +44,10 @@
 <div class="run">
   <label>Agents <input id="agents" type="number" min="1" max="12" value="8"></label>
   <label>Minutes <input id="minutes" type="number" min="1" max="15" value="3" title="The run stops when the time is up. Notes written so far stay."></label>
-  <button id="analyze" class="primary">Analyze</button>
+  <button id="analyze" class="primary">Analyze page</button>
 </div>
-<div id="job" role="status">Reviews your selection, or the whole page if nothing is selected.</div>
+<div id="scope" role="status">Nothing selected. Analyze reviews the whole page.</div>
+<div id="job" role="status"></div>
 <div id="last">Start the relay with: node server.js</div>
 
 <div role="tablist">
@@ -81,7 +83,7 @@
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
   const toPlugin = (m) => parent.postMessage({ pluginMessage: m }, '*');
   const api = (path, opts) => fetch(BASE + path, opts).then((r) => r.json()).catch(() => null);
-  let count = 0, running = false, watcher, notes = [], fixes = [], kept = [];
+  let scope = 'Analyze page', count = 0, running = false, watcher, notes = [], fixes = [], kept = [];
 
   function set(on) {
     $('dot').className = on ? 'on' : '';
@@ -109,7 +111,7 @@
   function show(j) {
     if (!j) return ($('job').textContent = 'The relay is not running. Start it with: node server.js');
     running = !!j.running;
-    $('analyze').textContent = running ? 'Stop' : 'Analyze';
+    $('analyze').textContent = running ? 'Stop' : scope;
     $('fix').disabled = running || !notes.length;
     if (j.error) $('job').textContent = j.error;
     else if (running) $('job').textContent = j.agents + ' agents working. ' + j.done + ' of ' + j.total + ' parts done. ' + Math.floor(j.left / 60) + ':' + ('0' + (j.left % 60)).slice(-2) + ' left.';
@@ -199,6 +201,15 @@
     const m = e.data.pluginMessage;
     if (!m || m.id === 'ui') return;
     if (m.type === 'notes') return render(m);
+    if (m.type === 'selection') {
+      scope = m.count ? 'Analyze selection' : 'Analyze page';
+      if (!running) $('analyze').textContent = scope;
+      $('scope').textContent = !m.count ? 'Nothing selected. Analyze reviews the whole page.'
+        : m.count === 1 ? 'Only "' + m.name + '" will be reviewed.'
+        : m.count > 24 ? m.count + ' layers selected. Only the first 24 will be reviewed.'
+        : 'Only the ' + m.count + ' selected layers will be reviewed, one agent each.';
+      return;
+    }
     if (m.type === 'config') { $('agents').value = m.config.agents; $('minutes').value = m.config.minutes || 3; $('task').value = m.config.task; return; }
     if (m.type === 'targets') {
       if (!m.ids.length) return ($('job').textContent = 'Nothing to analyze on this page.');

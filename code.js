@@ -90,10 +90,26 @@ function groupKids(n) {
 }
 
 // What "Analyze" reviews: the selection, or the open page. One part goes to one agent.
+function reviewable(n) { return !isLayer(n) && !isAfter(n) && n.visible && n.absoluteBoundingBox; }
+function picked() { return figma.currentPage.selection.filter(reviewable); }
+
+// The window shows what Analyze will cover before the user presses it.
+function showSelection() {
+  var p = picked();
+  figma.ui.postMessage({ type: 'selection', count: p.length, name: p.length === 1 ? p[0].name : '' });
+}
+figma.on('selectionchange', showSelection);
+figma.on('currentpagechange', showSelection);
+
 function targets() {
-  var parts = figma.currentPage.selection.slice();
-  if (!parts.length) parts = figma.currentPage.children.slice();
-  parts = parts.filter(function (n) { return !isLayer(n) && !isAfter(n) && n.visible && n.absoluteBoundingBox; });
+  // The user picked layers: review exactly those, one agent for each. Nothing is added, split or dropped.
+  var chosen = picked();
+  if (chosen.length) {
+    figma.viewport.scrollAndZoomIntoView(chosen);
+    return { type: 'targets', ids: chosen.slice(0, 24).map(function (n) { return n.id; }), total: chosen.length };
+  }
+  // Nothing picked: the whole page.
+  var parts = figma.currentPage.children.filter(reviewable);
   if (parts.length) figma.viewport.scrollAndZoomIntoView(parts);
   var groups = parts.filter(function (n) { return 'children' in n && n.children.length; });
   if (groups.length) parts = groups; // a loose label is not worth an agent
@@ -462,6 +478,7 @@ var OPS = {
 var queue = Promise.resolve();
 figma.ui.onmessage = function (msg) {
   if (msg.type === 'ready') { // the window asks for the settings from the last run
+    showSelection();
     notesReady.then(showNotes);
     return figma.clientStorage.getAsync('config').then(function (c) { if (c) figma.ui.postMessage({ type: 'config', config: c }); });
   }
