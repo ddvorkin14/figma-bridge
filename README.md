@@ -8,13 +8,14 @@ A Figma plugin that lets AI agents work inside your open Figma file. Each agent 
 
 Run one agent or ten. Each one picks a name, and the name sets its cursor colour.
 
-> **Status: early.** The relay has an automated check. The plugin side still needs a full pass inside Figma. Expect rough edges.
+> **Status: early.** Every command and a real one-agent review have run in a live Figma file. The Analyze button is new. Expect rough edges.
 
 ## What you need
 
 - Figma desktop (Mac)
 - Node 18 or newer
-- Any agent that can run `curl` — Claude Code works out of the box
+- The [Claude Code](https://claude.com/claude-code) CLI (`claude`), signed in — the Analyze button runs it
+- Or bring your own: any agent that can run `curl` can drive the bridge
 
 No `npm install`. There are no dependencies.
 
@@ -46,7 +47,18 @@ curl -s localhost:4949/cmd -d '{"agent":"me","op":"tree","depth":1}'
 
 You get back the layers on the open page.
 
-## Put agents to work
+## Analyze
+
+Click **Analyze** in the plugin window. The bridge splits your selection into parts — or the whole page, if nothing is selected — and sends a pool of Claude agents at them, one part each. You watch the cursors work through the layers. Each agent leaves a note beside the frame for every real problem it finds: spacing, alignment, contrast, text size, wording, consistency.
+
+- **Stop** ends the run. Notes already written stay.
+- **Clear notes** removes every cursor and note on the page.
+- Agents run 8 at a time, over at most 24 parts. Change the pool with `AGENTS=12 node server.js`.
+- Pick the model with `MODEL=haiku node server.js`. Without it, agents use your Claude Code default.
+
+Each agent is a full Claude Code run, so a big page uses real tokens. Start with a selection.
+
+## Put your own agents to work
 
 Point your agent at [`AGENTS.md`](AGENTS.md). It is the full brief: how to send a command, what each one does, and the rules for sharing a canvas.
 
@@ -82,6 +94,7 @@ Layer ids come from `tree` or `selection`. Ids copied from a Figma URL (`12-48`)
 
 ```mermaid
 flowchart LR
+  B["Analyze button"] -. "starts" .-> A
   A["Agents<br/>(curl)"] -- "POST /cmd" --> R["Relay<br/>server.js · localhost:4949"]
   R -- "long-poll" --> U["Plugin window<br/>ui.html"]
   U -- "postMessage" --> S["Plugin code<br/>code.js"]
@@ -101,6 +114,7 @@ A Figma plugin can change the file but cannot open a network port. So the plugin
 
 - The relay listens on your own machine only (`127.0.0.1`), never the network.
 - It refuses commands that come from a web page, so a site you visit cannot drive your file.
+- Analyze agents can do two things only: send commands to the relay, and read the PNG exports folder. Text inside a design cannot talk them into more.
 - There is no password between the plugin and the relay. Fine on your own laptop. Do not run it on a shared machine.
 
 ## If something is off
@@ -111,6 +125,8 @@ A Figma plugin can change the file but cannot open a network port. So the plugin
 | `plugin not connected` | Run the plugin in Figma desktop |
 | `plugin did not answer in 30s` | Open **Plugins → Development → Show/Hide console** and look for an error |
 | `node is on page "…"` | Open that page in Figma, then retry |
+| `Could not start the claude CLI` | Install Claude Code and make sure `claude` runs in your terminal |
+| Analyze finishes at once with no notes | Look at the relay terminal. Agent output and errors print there |
 | Port 4949 is taken | Stop whatever is using it. The port is fixed in `manifest.json`, `ui.html`, and `server.js` |
 
 ## Develop
@@ -124,5 +140,5 @@ node test.js   # checks the relay against a fake plugin
 | `manifest.json` | What Figma imports |
 | `code.js` | Reads layers, draws cursors and notes |
 | `ui.html` | Plugin window. Talks to the relay |
-| `server.js` | The relay |
+| `server.js` | The relay, and the agent pool behind Analyze |
 | `AGENTS.md` | Brief for agents |

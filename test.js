@@ -5,7 +5,10 @@ const cmd = (c, headers) => fetch(BASE + '/cmd', { method: 'POST', body: JSON.st
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
 (async () => {
-  const server = spawn(process.execPath, [__dirname + '/server.js'], { env: { ...process.env, PORT } });
+  // A fake claude CLI that records the prompt it was given.
+  const dir = fs.mkdtempSync(require('os').tmpdir() + '/fb-'), fake = dir + '/claude', seen = dir + '/seen';
+  fs.writeFileSync(fake, '#!/bin/sh\necho "$2" >> ' + seen + '\n', { mode: 0o755 });
+  const server = spawn(process.execPath, [__dirname + '/server.js'], { env: { ...process.env, PORT, CLAUDE_BIN: fake, AGENTS: 2 } });
   try {
     await sleep(400);
 
@@ -30,6 +33,16 @@ const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
     const out = await (await reply).json();
     assert.deepEqual([...fs.readFileSync(out.result.path)], [1, 2, 3], 'png bytes land on disk');
     fs.unlinkSync(out.result.path);
+
+    const job = (ids) => fetch(BASE + '/job', { method: 'POST', body: JSON.stringify({ ids }) });
+    assert.equal((await job(['1:2; rm -rf /'])).status, 400, 'only node ids reach the agent prompt');
+    assert.equal((await job([])).status, 400);
+    assert.equal((await job(['1:2', '1:3', 'I5:1;2:9'])).status, 200);
+    let st;
+    for (let i = 0; i < 50 && !(st && !st.running); i++) { await sleep(100); st = await (await fetch(BASE + '/job')).json(); }
+    assert.deepEqual([st.done, st.total, st.agents], [3, 3, 0], 'every part is reviewed, then the pool drains');
+    const prompts = fs.readFileSync(seen, 'utf8');
+    for (const id of ['1:2', '1:3', 'I5:1;2:9']) assert.ok(prompts.includes('Review the node ' + id + ' '), 'agent briefed on ' + id);
 
     console.log('ok');
   } finally {

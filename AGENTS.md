@@ -28,7 +28,7 @@ Each reply is JSON: `{"ok":true,"result":...}` or `{"ok":false,"error":"..."}`.
 | `node` | `id` | The full properties of one node: fills, layout, text, font. |
 | `export` | `id` | A path to a PNG file. Read the file to see the node. |
 | `cursor` | `id`, `text` (optional), `follow` (optional) | Moves your cursor to the node. `text` shows what you do. |
-| `annotate` | `id`, `text`, `native` (optional) | Puts a note next to the node. |
+| `annotate` | `id`, `text`, `native` (optional) | Puts a note beside the top-level frame, level with the node. |
 | `clear` | `all` (optional) | Removes your cursor and your notes. `all: true` removes the cursors and notes of all agents. |
 
 ## Rules

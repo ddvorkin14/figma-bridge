@@ -1,6 +1,6 @@
 // Figma Bridge: runs in the Figma plugin sandbox.
 // Conservative syntax on purpose (no ?. / ?? / spread): the sandbox has rejected them before.
-figma.showUI(__html__, { width: 260, height: 92 });
+figma.showUI(__html__, { width: 280, height: 168 });
 
 var LAYER = 'Figma Bridge (agents)';
 var FONT = { family: 'Inter', style: 'Medium' };
@@ -86,6 +86,34 @@ function summarize(n, depth, budget) {
   return o;
 }
 
+function groupKids(n) {
+  return 'children' in n ? n.children.filter(function (k) { return !isLayer(k) && k.visible && 'children' in k && k.children.length; }) : [];
+}
+
+// What "Analyze" reviews: the selection, or the open page. One part goes to one agent.
+function targets() {
+  var parts = figma.currentPage.selection.slice();
+  if (!parts.length) parts = figma.currentPage.children.slice();
+  parts = parts.filter(function (n) { return !isLayer(n) && n.visible && n.absoluteBoundingBox; });
+  if (parts.length) figma.viewport.scrollAndZoomIntoView(parts);
+  var groups = parts.filter(function (n) { return 'children' in n && n.children.length; });
+  if (groups.length) parts = groups; // a loose label is not worth an agent
+  // Split the biggest parts until there is enough work for many agents.
+  // shortcut: loose leaf layers directly inside a split part get no agent, hand them to the nearest part if that matters.
+  while (parts.length < 12) {
+    var big = parts.filter(function (n) { return groupKids(n).length > 1; })
+      .sort(function (a, b) { return groupKids(b).length - groupKids(a).length; })[0];
+    if (!big) break;
+    parts = parts.filter(function (n) { return n !== big; }).concat(groupKids(big));
+  }
+  return { type: 'targets', ids: parts.slice(0, 24).map(function (n) { return n.id; }), total: parts.length };
+}
+
+function removeCursors() {
+  var l = figma.currentPage.findChild(isLayer);
+  if (l) l.children.filter(function (n) { return n.name.indexOf('cursor:') === 0; }).forEach(function (n) { n.remove(); });
+}
+
 var DETAIL = ['name', 'type', 'visible', 'opacity', 'x', 'y', 'width', 'height', 'rotation', 'cornerRadius',
   'fills', 'strokes', 'strokeWeight', 'effects', 'layoutMode', 'itemSpacing', 'paddingLeft', 'paddingRight',
   'paddingTop', 'paddingBottom', 'primaryAxisAlignItems', 'counterAxisAlignItems', 'layoutSizingHorizontal',
@@ -160,15 +188,19 @@ var OPS = {
     if (!c.text) throw new Error('annotate needs "text"');
     var node = await onPage(c.id), b = node.absoluteBoundingBox;
     await fontReady;
-    var l = layer(), s = scale(), suffix = ':' + node.id, y = b.y;
-    // Stack under earlier notes on the same node.
-    l.children.forEach(function (n) {
-      if (n.name.indexOf('note:') === 0 && n.name.slice(-suffix.length) === suffix) y = Math.max(y, n.y + n.height + 8 * s);
-    });
-    var note = label(c.agent + '\n' + c.text, s, { r: 1, g: 0.97, b: 0.8 }, { r: 0.15, g: 0.15, b: 0.15 }, 220 * s);
-    note.name = 'note:' + c.agent + suffix;
+    var l = layer(), s = scale(), y = b.y;
+    var note = label(c.agent + ' on "' + node.name.slice(0, 40) + '"\n' + c.text, s, { r: 1, g: 0.97, b: 0.8 }, { r: 0.15, g: 0.15, b: 0.15 }, 220 * s);
+    note.name = 'note:' + c.agent + ':' + node.id;
     note.strokes = solid(agentColor(c.agent)); note.strokeWeight = 1.5 * s;
-    note.x = b.x + b.width + 16 * s; note.y = y;
+    // Notes sit beside the top-level frame, level with their node, so they do not cover the design.
+    var top = node;
+    while (top.parent && top.parent.type !== 'PAGE') top = top.parent;
+    var tb = top.absoluteBoundingBox || b;
+    note.x = tb.x + tb.width + 16;
+    l.children.filter(function (n) { return n.name.indexOf('note:') === 0 && Math.abs(n.x - note.x) < 1; })
+      .sort(function (a, z) { return a.y - z.y; })
+      .forEach(function (n) { if (y < n.y + n.height + 8 * s && y + note.height + 8 * s > n.y) y = n.y + n.height + 8 * s; });
+    note.y = y;
     l.appendChild(note);
 
     var out = { note: note.id };
@@ -194,6 +226,8 @@ var OPS = {
 // One command at a time: parallel agents must not interleave canvas edits.
 var queue = Promise.resolve();
 figma.ui.onmessage = function (msg) {
+  if (msg.type === 'targets') return figma.ui.postMessage(targets());
+  if (msg.type === 'sweep') return removeCursors();
   queue = queue.then(function () {
     var c = msg.cmd || {};
     c.agent = String(c.agent || 'agent');
@@ -208,7 +242,4 @@ figma.ui.onmessage = function (msg) {
 };
 
 // Cursors mean "an agent is here now", so they go when the bridge closes. Notes stay.
-figma.on('close', function () {
-  var l = figma.currentPage.findChild(isLayer);
-  if (l) l.children.filter(function (n) { return n.name.indexOf('cursor:') === 0; }).forEach(function (n) { n.remove(); });
-});
+figma.on('close', removeCursors);

@@ -2,22 +2,67 @@
   body { font: 12px Inter, system-ui, sans-serif; margin: 12px; color: var(--figma-color-text, #333); }
   #dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #d33; margin-right: 6px; }
   #dot.on { background: #1a9f5a; }
-  #last { margin-top: 8px; opacity: 0.7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row { display: flex; gap: 8px; margin-top: 12px; }
+  button { font: inherit; font-weight: 600; padding: 7px 10px; border-radius: 6px; cursor: pointer;
+    border: 1px solid var(--figma-color-border, #ccc); background: transparent; color: inherit; }
+  #analyze { flex: 1; border-color: transparent; background: var(--figma-color-bg-brand, #0d99ff); color: #fff; }
+  button:focus-visible { outline: 2px solid var(--figma-color-border-selected, #0d99ff); outline-offset: 2px; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  #job { margin-top: 10px; min-height: 30px; line-height: 15px; }
+  #last { opacity: 0.6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 </style>
 <div role="status"><span id="dot"></span><span id="state">Waiting for relay on :4949…</span></div>
-<div id="last">Start it with: node server.js</div>
+<div class="row">
+  <button id="analyze">Analyze</button>
+  <button id="clear">Clear notes</button>
+</div>
+<div id="job" role="status">Reviews your selection, or the whole page if nothing is selected.</div>
+<div id="last">Start the relay with: node server.js</div>
 <script>
   const BASE = 'http://localhost:4949';
-  let count = 0;
+  const $ = (id) => document.getElementById(id);
+  const toPlugin = (m) => parent.postMessage({ pluginMessage: m }, '*');
+  const api = (path, opts) => fetch(BASE + path, opts).then((r) => r.json()).catch(() => null);
+  let count = 0, running = false, watcher;
+
   function set(on) {
-    document.getElementById('dot').className = on ? 'on' : '';
-    document.getElementById('state').textContent = on ? 'Connected to relay' : 'Waiting for relay on :4949…';
+    $('dot').className = on ? 'on' : '';
+    $('state').textContent = on ? 'Connected to relay' : 'Waiting for relay on :4949…';
   }
 
-  // Sandbox reply -> relay. PNG bytes go up raw; the relay writes them to disk.
+  function show(j) {
+    if (!j) return ($('job').textContent = 'The relay is not running. Start it with: node server.js');
+    running = !!j.running;
+    $('analyze').textContent = running ? 'Stop' : 'Analyze';
+    if (j.error) $('job').textContent = j.error;
+    else if (running) $('job').textContent = j.agents + ' agents working. ' + j.done + ' of ' + j.total + ' parts done.';
+    else if (j.total) $('job').textContent = (j.stopped ? 'Stopped. ' : 'Done. ') + 'Reviewed ' + j.done + ' of ' + j.total + ' parts.';
+  }
+
+  function watch() {
+    clearInterval(watcher);
+    watcher = setInterval(async () => {
+      const j = await api('/job');
+      show(j);
+      if (j && !j.running) { clearInterval(watcher); toPlugin({ type: 'sweep' }); } // agents are gone, so are their cursors
+    }, 1000);
+  }
+
+  $('analyze').onclick = async () => {
+    if (running) return show(await api('/job/stop', { method: 'POST' }));
+    toPlugin({ type: 'targets' }); // the sandbox answers with the layers to review
+  };
+  $('clear').onclick = () => toPlugin({ id: 'ui', cmd: { op: 'clear', all: true } });
+
   onmessage = async (e) => {
     const m = e.data.pluginMessage;
-    if (!m) return;
+    if (!m || m.id === 'ui') return;
+    if (m.type === 'targets') {
+      if (!m.ids.length) return ($('job').textContent = 'Nothing to analyze on this page.');
+      show(await api('/job', { method: 'POST', body: JSON.stringify({ ids: m.ids }) }));
+      return watch();
+    }
+    // Sandbox reply -> relay. PNG bytes go up raw; the relay writes them to disk.
     const png = m.ok && m.result && m.result.bytes;
     const url = BASE + '/result?id=' + m.id + (png ? '&png=' + encodeURIComponent(m.result.name) : '');
     await fetch(url, { method: 'POST', body: png ? m.result.bytes : JSON.stringify(m) }).catch(() => {});
@@ -31,12 +76,14 @@
         set(true);
         if (r.status !== 200) continue;
         const m = await r.json();
-        document.getElementById('last').textContent = '#' + ++count + ' ' + (m.cmd.agent || 'agent') + ' · ' + m.cmd.op;
-        parent.postMessage({ pluginMessage: m }, '*');
+        $('last').textContent = '#' + ++count + ' ' + (m.cmd.agent || 'agent') + ': ' + m.cmd.op;
+        toPlugin(m);
       } catch (e) {
         set(false);
         await new Promise((ok) => setTimeout(ok, 1000));
       }
     }
   })();
+
+  watch(); // picks a running analysis back up if the window was reopened
 </script>
