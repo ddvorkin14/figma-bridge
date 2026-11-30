@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 520" role="img" aria-labelledby="t d">
+  <title id="t">Figma Bridge</title>
+  <desc id="d">A Figma canvas with a sign-up frame. Three named agent cursors examine the title, the inputs and the button. A note next to the button reports a contrast problem.</desc>
+  <defs>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="1.5" cy="1.5" r="1.5" fill="#D3D8E0"/>
+    </pattern>
+    <path id="arrow" d="M0 0 L0 22 L6.2 16.5 L15 16.5 Z" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif; }
+      .tag { font-size: 13px; font-weight: 600; fill: #fff; }
+      .ring { fill: none; stroke-width: 2; }
+      @keyframes hop  { 0%, 42% { transform: translate(0, 0); } 50%, 92% { transform: translate(-48px, 34px); } 100% { transform: translate(0, 0); } }
+      @keyframes ringA { 0%, 42% { opacity: 1; } 50%, 92% { opacity: 0; } 100% { opacity: 1; } }
+      @keyframes ringB { 0%, 42% { opacity: 0; } 50%, 92% { opacity: 1; } 100% { opacity: 0; } }
+      .hop  { animation: hop 9s ease-in-out infinite; }
+      .ringA { animation: ringA 9s ease-in-out infinite; }
+      .ringB { opacity: 0; animation: ringB 9s ease-in-out infinite; }
+      @media (prefers-reduced-motion: reduce) { .hop, .ringA, .ringB { animation: none; } }
+    </style>
+  </defs>
+
+  <rect width="1280" height="520" rx="16" fill="#EEF0F3"/>
+  <rect width="1280" height="520" rx="16" fill="url(#dots)"/>
+
+  <text x="72" y="244" font-size="72" font-weight="700" letter-spacing="-2" fill="#1B1F2A">Figma Bridge</text>
+  <text font-size="22" fill="#5B6474">
+    <tspan x="74" y="292">Agents examine your Figma file node by node,</tspan>
+    <tspan x="74" y="322">with live cursors and notes on the canvas.</tspan>
+  </text>
+
+  <!-- the frame under review -->
+  <text x="720" y="84" font-size="13" fill="#7A8494">Sign up</text>
+  <rect x="720" y="96" width="320" height="340" rx="8" fill="#fff" stroke="#DDE1E7"/>
+  <text x="752" y="152" font-size="22" font-weight="700" fill="#1B1F2A">Create your account</text>
+  <text x="752" y="184" font-size="14" fill="#7A8494">Free for teams of up to five.</text>
+  <rect x="752" y="208" width="256" height="44" rx="6" fill="#fff" stroke="#C9CFD8"/>
+  <text x="766" y="235" font-size="14" fill="#9AA3B0">Work email</text>
+  <rect x="752" y="264" width="256" height="44" rx="6" fill="#fff" stroke="#C9CFD8"/>
+  <text x="766" y="291" font-size="14" fill="#9AA3B0">Password</text>
+  <rect x="752" y="332" width="256" height="48" rx="6" fill="#8DB8F2"/>
+  <text x="880" y="361" font-size="15" font-weight="600" fill="#fff" text-anchor="middle">Create account</text>
+
+  <!-- agent: spacing -->
+  <rect class="ring" x="745" y="201" width="270" height="114" stroke="#268CF2"/>
+  <use href="#arrow" x="1022" y="250" fill="#268CF2"/>
+  <rect x="1036" y="274" width="206" height="24" rx="4" fill="#268CF2"/>
+  <text class="tag" x="1045" y="291">spacing · 12 gap, grid is 16</text>
+
+  <!-- agent: contrast -->
+  <rect class="ring" x="745" y="325" width="270" height="62" stroke="#F24D40"/>
+  <use href="#arrow" x="968" y="366" fill="#F24D40"/>
+  <rect x="984" y="390" width="74" height="24" rx="4" fill="#F24D40"/>
+  <text class="tag" x="993" y="407">contrast</text>
+  <rect x="1064" y="325" width="196" height="84" rx="5" fill="#FFF7CC" stroke="#F24D40" stroke-width="1.5"/>
+  <text font-size="13" fill="#26262B">
+    <tspan x="1076" y="348" font-weight="700">contrast</tspan>
+    <tspan x="1076" y="370">White on #8DB8F2 is 2.0:1</tspan>
+    <tspan x="1076" y="390">Button text needs 4.5:1.</tspan>
+  </text>
+
+  <!-- agent: copy (moves from the title to the helper line) -->
+  <rect class="ring ringA" x="745" y="126" width="248" height="36" stroke="#1AA666"/>
+  <rect class="ring ringB" x="745" y="166" width="200" height="28" stroke="#1AA666"/>
+  <g class="hop">
+    <use href="#arrow" x="1000" y="142" fill="#1AA666"/>
+    <rect x="1014" y="166" width="52" height="24" rx="4" fill="#1AA666"/>
+    <text class="tag" x="1023" y="183">copy</text>
+  </g>
+</svg>

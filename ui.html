@@ -1,0 +1,42 @@
+<style>
+  body { font: 12px Inter, system-ui, sans-serif; margin: 12px; color: var(--figma-color-text, #333); }
+  #dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #d33; margin-right: 6px; }
+  #dot.on { background: #1a9f5a; }
+  #last { margin-top: 8px; opacity: 0.7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+</style>
+<div role="status"><span id="dot"></span><span id="state">Waiting for relay on :4949…</span></div>
+<div id="last">Start it with: node server.js</div>
+<script>
+  const BASE = 'http://localhost:4949';
+  let count = 0;
+  function set(on) {
+    document.getElementById('dot').className = on ? 'on' : '';
+    document.getElementById('state').textContent = on ? 'Connected to relay' : 'Waiting for relay on :4949…';
+  }
+
+  // Sandbox reply -> relay. PNG bytes go up raw; the relay writes them to disk.
+  onmessage = async (e) => {
+    const m = e.data.pluginMessage;
+    if (!m) return;
+    const png = m.ok && m.result && m.result.bytes;
+    const url = BASE + '/result?id=' + m.id + (png ? '&png=' + encodeURIComponent(m.result.name) : '');
+    await fetch(url, { method: 'POST', body: png ? m.result.bytes : JSON.stringify(m) }).catch(() => {});
+  };
+
+  // Relay -> sandbox. Long-poll: the relay holds the request until a command arrives.
+  (async () => {
+    for (;;) {
+      try {
+        const r = await fetch(BASE + '/poll');
+        set(true);
+        if (r.status !== 200) continue;
+        const m = await r.json();
+        document.getElementById('last').textContent = '#' + ++count + ' ' + (m.cmd.agent || 'agent') + ' · ' + m.cmd.op;
+        parent.postMessage({ pluginMessage: m }, '*');
+      } catch (e) {
+        set(false);
+        await new Promise((ok) => setTimeout(ok, 1000));
+      }
+    }
+  })();
+</script>
