@@ -30,7 +30,24 @@ Each reply is JSON: `{"ok":true,"result":...}` or `{"ok":false,"error":"..."}`.
 | `export` | `id` | A path to a PNG file. Read the file to see the node. |
 | `cursor` | `id`, `text` (optional), `follow` (optional) | Moves your cursor to the node. `text` shows what you do. |
 | `annotate` | `id`, `text`, `native` (optional) | Adds a note to the list in the plugin window. The note links to the node. |
+| `notes` | `id` (optional) | The notes in the list. With `id`, only the notes on that node. |
+| `fix` | `id`, `set`, `text` | Changes values on an After copy of the design. The original stays the same. |
 | `clear` | `all` (optional) | Removes your cursor and your notes. `all: true` removes the cursors and notes of all agents. |
+
+## How to use `fix`
+
+`set` is an object. Each key is one value to change:
+
+- Numbers: `itemSpacing`, `paddingLeft`, `paddingRight`, `paddingTop`, `paddingBottom`, `cornerRadius`, `strokeWeight`, `opacity`, `fontSize`, `x`, `y`, `width`, `height`.
+- Colours as hex text: `fill`, `stroke`. Example: `"fill":"#1A2B3C"`.
+- Text: `characters`.
+
+```
+curl -s localhost:4949/cmd -d '{"agent":"spacing","op":"fix","id":"12:48","set":{"paddingBottom":20},"text":"Bottom padding now matches the 20 on the other sides."}'
+```
+
+Use the id from the original design. The bridge finds the same node in the After copy.
+The user sees `text` on a card next to the After copy. Write one plain sentence.
 
 ## Rules
 

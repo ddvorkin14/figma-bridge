@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 520" role="img" aria-labelledby="t d">
   <title id="t">Figma Bridge</title>
-  <desc id="d">A Figma canvas with a sign-up frame. Three named agent cursors examine the title, the inputs and the button. A note in the notes list reports a contrast problem on the button.</desc>
+  <desc id="d">A Figma canvas with a sign-up frame. Three numbered agent cursors examine the title, the inputs and the button. A note in the notes list reports a contrast problem on the button.</desc>
   <defs>
     <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
       <circle cx="1.5" cy="1.5" r="1.5" fill="#D3D8E0"/>
@@ -44,14 +44,14 @@
   <!-- agent: spacing -->
   <rect class="ring" x="745" y="201" width="270" height="114" stroke="#268CF2"/>
   <use href="#arrow" x="1022" y="250" fill="#268CF2"/>
-  <rect x="1036" y="274" width="206" height="24" rx="4" fill="#268CF2"/>
-  <text class="tag" x="1045" y="291">spacing · 12 gap, grid is 16</text>
+  <rect x="1036" y="274" width="168" height="24" rx="4" fill="#268CF2"/>
+  <text class="tag" x="1045" y="291">agent#2 · input spacing</text>
 
   <!-- agent: contrast -->
   <rect class="ring" x="745" y="325" width="270" height="62" stroke="#F24D40"/>
   <use href="#arrow" x="968" y="366" fill="#F24D40"/>
   <rect x="984" y="390" width="74" height="24" rx="4" fill="#F24D40"/>
-  <text class="tag" x="993" y="407">contrast</text>
+  <text class="tag" x="993" y="407">agent#3</text>
   <rect x="1064" y="325" width="196" height="84" rx="6" fill="#fff" stroke="#C9CFD8"/>
   <rect x="1064" y="325" width="4" height="84" fill="#F24D40"/>
   <text font-size="13" fill="#26262B">
@@ -65,7 +65,7 @@
   <rect class="ring ringB" x="745" y="166" width="200" height="28" stroke="#1AA666"/>
   <g class="hop">
     <use href="#arrow" x="1000" y="142" fill="#1AA666"/>
-    <rect x="1014" y="166" width="52" height="24" rx="4" fill="#1AA666"/>
-    <text class="tag" x="1023" y="183">copy</text>
+    <rect x="1014" y="166" width="72" height="24" rx="4" fill="#1AA666"/>
+    <text class="tag" x="1023" y="183">agent#1</text>
   </g>
 </svg>

@@ -4,7 +4,9 @@ figma.showUI(__html__, { width: 320, height: 560 });
 
 var LAYER = 'Figma Bridge (agents)';
 var FONT = { family: 'Inter', style: 'Medium' };
-var fontReady = figma.loadFontAsync(FONT);
+var BOLD = { family: 'Inter', style: 'Semi Bold' };
+var fontReady = Promise.all([figma.loadFontAsync(FONT), figma.loadFontAsync(BOLD)]);
+var GREEN = { r: 0.08, g: 0.6, b: 0.36 }, INK = { r: 0.12, g: 0.13, b: 0.16 };
 var WHITE = { r: 1, g: 1, b: 1 };
 var PALETTE = [
   { r: 0.95, g: 0.3, b: 0.25 }, { r: 0.15, g: 0.55, b: 0.95 }, { r: 0.1, g: 0.65, b: 0.4 },
@@ -42,9 +44,7 @@ function label(text, s, fill, textColor) {
   f.layoutMode = 'VERTICAL'; f.primaryAxisSizingMode = 'AUTO'; f.counterAxisSizingMode = 'AUTO';
   f.paddingLeft = f.paddingRight = 6 * s; f.paddingTop = f.paddingBottom = 4 * s;
   f.cornerRadius = 4 * s; f.fills = solid(fill);
-  var t = figma.createText();
-  t.fontName = FONT; t.fontSize = 11 * s; t.characters = text; t.fills = solid(textColor);
-  f.appendChild(t);
+  f.appendChild(textNode(text, FONT, 11 * s, textColor));
   return f;
 }
 
@@ -93,7 +93,7 @@ function groupKids(n) {
 function targets() {
   var parts = figma.currentPage.selection.slice();
   if (!parts.length) parts = figma.currentPage.children.slice();
-  parts = parts.filter(function (n) { return !isLayer(n) && n.visible && n.absoluteBoundingBox; });
+  parts = parts.filter(function (n) { return !isLayer(n) && !isAfter(n) && n.visible && n.absoluteBoundingBox; });
   if (parts.length) figma.viewport.scrollAndZoomIntoView(parts);
   var groups = parts.filter(function (n) { return 'children' in n && n.children.length; });
   if (groups.length) parts = groups; // a loose label is not worth an agent
@@ -115,21 +115,183 @@ function removeCursors() {
 
 // Notes stay out of the document. They live in the storage of the plugin on this computer, one list for each page.
 // shortcut: the list is local to one person, move it to pluginData on the page if a team must share it.
-var notes = [], notesReady;
-function notesKey() { return 'notes:' + figma.root.name + ':' + figma.currentPage.id; }
-function showNotes() { figma.ui.postMessage({ type: 'notes', notes: notes }); }
-function saveNotes() { figma.clientStorage.setAsync(notesKey(), notes); showNotes(); }
+var notes = [], fixes = [], notesReady;
+function storeKey(kind) { return kind + ':' + figma.root.name + ':' + figma.currentPage.id; }
+function showNotes() { figma.ui.postMessage({ type: 'notes', notes: notes, fixes: fixes }); }
+function saveNotes() {
+  figma.clientStorage.setAsync(storeKey('notes'), notes);
+  figma.clientStorage.setAsync(storeKey('fixes'), fixes);
+  showNotes();
+}
 function loadNotes() {
-  notesReady = figma.clientStorage.getAsync(notesKey()).then(function (n) { notes = n || []; showNotes(); });
+  notesReady = Promise.all([figma.clientStorage.getAsync(storeKey('notes')), figma.clientStorage.getAsync(storeKey('fixes'))])
+    .then(function (r) { notes = r[0] || []; fixes = r[1] || []; showNotes(); });
 }
 loadNotes();
 figma.on('currentpagechange', loadNotes);
+
+// ---- Fix: changes go to an "After" copy of the frame. The original stays as it is. ----
+var WORDS = { itemSpacing: 'gap', paddingLeft: 'left padding', paddingRight: 'right padding', paddingTop: 'top padding',
+  paddingBottom: 'bottom padding', cornerRadius: 'corner radius', strokeWeight: 'stroke width', opacity: 'opacity',
+  fontSize: 'text size', x: 'x', y: 'y', width: 'width', height: 'height', characters: 'text', fill: 'fill', stroke: 'stroke' };
+
+function isAfter(n) { return 'getPluginData' in n && !!n.getPluginData('afterOf'); }
+function topOf(node) { var t = node; while (t.parent && t.parent.type !== 'PAGE') t = t.parent; return t; }
+function calloutScale(top) { return Math.max(1, top.width / 800); } // bigger frames get bigger callouts
+
+function ensureAfter(top) {
+  var all = figma.currentPage.children.filter(isAfter);
+  var mine = all.filter(function (n) { return n.getPluginData('afterOf') === top.id; })[0];
+  if (mine) return mine;
+  var a = top.clone();
+  a.name = 'After: ' + top.name;
+  a.setPluginData('afterOf', top.id);
+  figma.currentPage.appendChild(a);
+  if (all.length) { // next in the row, with room for the callouts of the one before
+    var last = all.sort(function (p, q) { return q.x - p.x; })[0];
+    a.x = last.x + last.width + 400 * calloutScale(last); a.y = last.y;
+  } else { // the After zone starts under everything else on the page
+    var rest = figma.currentPage.children.filter(function (n) { return n !== a && !isLayer(n) && n.absoluteBoundingBox; });
+    a.x = Math.min.apply(null, rest.map(function (n) { return n.x; }));
+    a.y = Math.max.apply(null, rest.map(function (n) { return n.y + n.height; })) + 400;
+  }
+  return a;
+}
+
+// The same layer in the After copy: follow the same child positions down from the top.
+function twin(top, node, after) {
+  var path = [];
+  for (var n = node; n !== top; n = n.parent) path.unshift(n.parent.children.indexOf(n));
+  var t = after;
+  for (var i = 0; i < path.length; i++) t = t && 'children' in t ? t.children[path[i]] : null;
+  if (!t || t.type !== node.type) throw new Error('the After copy no longer matches the original. Delete the fixes and run Fix again');
+  return t;
+}
+
+function hex(paints) {
+  if (typeof paints === 'string') return paints;
+  var p = paints && paints[0];
+  if (!p) return 'none';
+  if (p.type !== 'SOLID') return p.type.toLowerCase();
+  return '#' + [p.color.r, p.color.g, p.color.b].map(function (v) { return ('0' + Math.round(v * 255).toString(16)).slice(-2); }).join('').toUpperCase();
+}
+function shown(key, v) {
+  if (key === 'fill' || key === 'stroke') return hex(v);
+  if (key === 'characters') return '"' + String(v).slice(0, 40) + '"';
+  return String(Math.round(v * 100) / 100);
+}
+
+async function loadFonts(n) {
+  var names = n.characters.length ? n.getRangeAllFontNames(0, n.characters.length) : [n.fontName];
+  await Promise.all(names.map(figma.loadFontAsync));
+}
+
+// Sets one value and returns the old one. "Undo" calls this again with the old value.
+async function setValue(n, key, value) {
+  var old;
+  if (key === 'fill' || key === 'stroke') {
+    var prop = key === 'fill' ? 'fills' : 'strokes';
+    if (!(prop in n) || n[prop] === figma.mixed) throw new Error('cannot set ' + key + ' on this ' + n.type);
+    old = n[prop];
+    if (typeof value === 'string') {
+      var m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(value);
+      if (!m) throw new Error(key + ' must be a colour like "#1A2B3C"');
+      value = solid({ r: parseInt(m[1], 16) / 255, g: parseInt(m[2], 16) / 255, b: parseInt(m[3], 16) / 255 });
+    }
+    n[prop] = value;
+    return old;
+  }
+  if (key === 'characters') {
+    if (n.type !== 'TEXT') throw new Error('only a TEXT node has characters');
+    await loadFonts(n);
+    old = n.characters; n.characters = String(value);
+    return old;
+  }
+  if (!(key in n) || n[key] === figma.mixed) throw new Error('cannot set ' + key + ' on this ' + n.type);
+  if (typeof value !== 'number' || !isFinite(value)) throw new Error(key + ' must be a number');
+  old = n[key];
+  if (key === 'fontSize') await loadFonts(n);
+  if (key === 'width') n.resize(value, n.height);
+  else if (key === 'height') n.resize(n.width, value);
+  else n[key] = value;
+  return old;
+}
+
+function textNode(chars, font, size, color, wrap) {
+  var t = figma.createText();
+  t.fontName = font; t.fontSize = size; t.characters = chars; t.fills = solid(color);
+  if (wrap) { t.resize(wrap, t.height); t.textAutoResize = 'HEIGHT'; }
+  return t;
+}
+
+// Outline on the changed layer, a card beside the After frame, and an arrow from the card to the layer.
+async function callout(fid, target, lines, why) {
+  var top = topOf(target), tb = top.absoluteBoundingBox, b = target.absoluteBoundingBox, s = calloutScale(top);
+  var l = layer(), g = bare('fix:' + fid);
+  l.appendChild(g);
+
+  var ring = figma.createRectangle();
+  ring.x = b.x; ring.y = b.y; ring.resize(Math.max(b.width, 0.01), Math.max(b.height, 0.01));
+  ring.fills = []; ring.strokes = solid(GREEN); ring.strokeWeight = 2 * s; ring.strokeAlign = 'OUTSIDE'; ring.cornerRadius = 3 * s;
+  g.appendChild(ring);
+
+  var card = figma.createFrame();
+  card.name = 'card';
+  card.layoutMode = 'VERTICAL'; card.primaryAxisSizingMode = 'AUTO'; card.counterAxisSizingMode = 'AUTO';
+  card.paddingLeft = card.paddingRight = 12 * s; card.paddingTop = card.paddingBottom = 10 * s; card.itemSpacing = 4 * s;
+  card.cornerRadius = 8 * s; card.fills = solid(WHITE); card.strokes = solid(GREEN); card.strokeWeight = 1.5 * s;
+  card.appendChild(textNode(lines.join('\n'), BOLD, 13 * s, GREEN, 260 * s));
+  if (why) card.appendChild(textNode(why, FONT, 12 * s, INK, 260 * s));
+  card.x = tb.x + tb.width + 64 * s;
+  var y = b.y + b.height / 2 - card.height / 2;
+  l.children.map(function (n) { return n.name.indexOf('fix:') === 0 && n !== g ? n.findChild(function (k) { return k.name === 'card'; }) : null; })
+    .filter(function (k) { return k && Math.abs(k.x - card.x) < 1; })
+    .sort(function (p, q) { return p.y - q.y; })
+    .forEach(function (k) { if (y < k.y + k.height + 10 * s && y + card.height + 10 * s > k.y) y = k.y + k.height + 10 * s; });
+  card.y = y;
+  g.appendChild(card);
+
+  var x1 = card.x - 8 * s, y1 = card.y + card.height / 2, x2 = b.x + b.width + 8 * s, y2 = b.y + b.height / 2;
+  var minX = Math.min(x1, x2), minY = Math.min(y1, y2);
+  var arrow = figma.createVector();
+  g.appendChild(arrow);
+  await arrow.setVectorNetworkAsync({
+    vertices: [{ x: x1 - minX, y: y1 - minY }, { x: x2 - minX, y: y2 - minY, strokeCap: 'ARROW_LINES' }],
+    segments: [{ start: 0, end: 1 }], regions: []
+  });
+  arrow.x = minX; arrow.y = minY;
+  arrow.fills = []; arrow.strokes = solid(GREEN); arrow.strokeWeight = 2 * s;
+}
+
+function removeOverlay(fid) {
+  var l = figma.currentPage.findChild(isLayer);
+  if (l) l.children.filter(function (n) { return fid ? n.name === 'fix:' + fid : n.name.indexOf('fix:') === 0; }).forEach(function (n) { n.remove(); });
+}
+
+async function undoFix(fid) {
+  await notesReady;
+  var f = fixes.filter(function (x) { return x.fid === fid; })[0];
+  if (!f) return;
+  var n = await figma.getNodeByIdAsync(f.id), keys = Object.keys(f.undo).reverse();
+  for (var i = 0; n && i < keys.length; i++) await setValue(n, keys[i], f.undo[keys[i]]);
+  removeOverlay(fid);
+  fixes = fixes.filter(function (x) { return x !== f; });
+  saveNotes();
+}
+
+async function deleteFixes() {
+  await notesReady;
+  figma.currentPage.children.filter(isAfter).forEach(function (n) { n.remove(); });
+  removeOverlay();
+  fixes = [];
+  saveNotes();
+}
 
 var DETAIL = ['name', 'type', 'visible', 'opacity', 'x', 'y', 'width', 'height', 'rotation', 'cornerRadius',
   'fills', 'strokes', 'strokeWeight', 'effects', 'layoutMode', 'itemSpacing', 'paddingLeft', 'paddingRight',
   'paddingTop', 'paddingBottom', 'primaryAxisAlignItems', 'counterAxisAlignItems', 'layoutSizingHorizontal',
   'layoutSizingVertical', 'constraints', 'characters', 'fontSize', 'fontName', 'lineHeight', 'letterSpacing',
-  'textAlignHorizontal', 'description'];
+  'textAlignHorizontal', 'description', 'fillStyleId', 'strokeStyleId', 'textStyleId', 'boundVariables'];
 
 var OPS = {
   selection: async function () {
@@ -154,7 +316,7 @@ var OPS = {
     });
     if (n.type === 'INSTANCE') {
       var main = await n.getMainComponentAsync();
-      if (main) o.mainComponent = { id: main.id, name: main.name };
+      if (main) o.mainComponent = { id: main.id, name: main.name, remote: main.remote }; // remote: it comes from a library
     }
     return o;
   },
@@ -211,14 +373,42 @@ var OPS = {
     return out;
   },
 
+  notes: async function (c) {
+    await notesReady;
+    return notes.filter(function (n) { return !c.id || n.id === c.id; })
+      .map(function (n) { return { id: n.id, layer: n.layer, text: n.text, agent: n.agent }; });
+  },
+
+  fix: async function (c) {
+    var keys = c.set && typeof c.set === 'object' ? Object.keys(c.set) : [];
+    if (!keys.length) throw new Error('fix needs "set", for example {"itemSpacing":16}');
+    keys.forEach(function (k) { if (!WORDS[k]) throw new Error('cannot set "' + k + '". You can set: ' + Object.keys(WORDS).join(', ')); });
+    var node = await onPage(c.id);
+    await fontReady; await notesReady;
+    var top = topOf(node);
+    // An id from inside an After copy is used as it is.
+    var target = isAfter(top) ? node : twin(top, node, ensureAfter(top));
+    var undo = {}, lines = [];
+    for (var i = 0; i < keys.length; i++) {
+      var old = await setValue(target, keys[i], c.set[keys[i]]);
+      undo[keys[i]] = old;
+      lines.push(WORDS[keys[i]] + ' ' + shown(keys[i], old) + ' \u2192 ' + shown(keys[i], c.set[keys[i]]));
+    }
+    var fid = Date.now() + '-' + fixes.length, why = c.text ? String(c.text).slice(0, 300) : '';
+    await callout(fid, target, lines, why);
+    fixes.push({ fid: fid, agent: c.agent, id: target.id, layer: target.name, text: why, changes: lines, undo: undo });
+    saveNotes();
+    return { after: target.id, changed: lines };
+  },
+
   clear: async function (c) {
     await notesReady;
     var before = notes.length;
     notes = c.all ? [] : notes.filter(function (n) { return n.agent !== c.agent; });
     saveNotes();
     var l = figma.currentPage.findChild(isLayer), cursors = 0;
-    if (l && c.all) { cursors = l.children.length; l.remove(); }
-    else if (l) l.children.filter(function (n) { return n.name === 'cursor:' + c.agent; }).forEach(function (n) { cursors++; n.remove(); });
+    if (l) l.children.filter(function (n) { return c.all ? n.name.indexOf('cursor:') === 0 : n.name === 'cursor:' + c.agent; })
+      .forEach(function (n) { cursors++; n.remove(); });
     return { notes: before - notes.length, cursors: cursors };
   }
 };
@@ -237,6 +427,11 @@ figma.ui.onmessage = function (msg) {
     return figma.ui.postMessage(t);
   }
   if (msg.type === 'sweep') return removeCursors();
+  if (msg.type === 'undoFix' || msg.type === 'deleteFixes') {
+    queue = queue.then(function () { return msg.type === 'undoFix' ? undoFix(msg.fid) : deleteFixes(); })
+      .catch(function (e) { figma.notify('Figma Bridge: ' + ((e && e.message) || e)); });
+    return;
+  }
   if (msg.type === 'focus') { // a click on a note in the window
     return figma.getNodeByIdAsync(msg.id).then(function (n) {
       if (!n || !n.absoluteBoundingBox) return figma.notify('That layer is no longer on this page.');

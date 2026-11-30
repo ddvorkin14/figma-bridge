@@ -48,6 +48,13 @@ const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
     assert.ok(prompts.includes('Check every button label.'), 'the task from the user reaches the agents');
 
+    assert.equal((await job(['1:2'], { mode: 'paint' })).status, 400, 'unknown mode rejected');
+    assert.equal((await job(['7:7'], { mode: 'fix' })).status, 200);
+    await sleep(1500);
+    assert.ok(fs.readFileSync(seen, 'utf8').includes('Fix the problems that the notes on the node 7:7 describe'), 'fix agents get the fix brief');
+
+    assert.ok(prompts.includes('The engineers build with Rosetta'), 'review agents check the design system first');
+
     console.log('ok');
   } finally {
     server.kill();
