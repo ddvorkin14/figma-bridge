@@ -1,6 +1,6 @@
 // Figma Bridge: runs in the Figma plugin sandbox.
 // Conservative syntax on purpose (no ?. / ?? / spread): the sandbox has rejected them before.
-figma.showUI(__html__, { width: 280, height: 168 });
+figma.showUI(__html__, { width: 320, height: 560 });
 
 var LAYER = 'Figma Bridge (agents)';
 var FONT = { family: 'Inter', style: 'Medium' };
@@ -37,14 +37,13 @@ function layer() {
   return l;
 }
 
-function label(text, s, fill, textColor, wrapWidth) {
+function label(text, s, fill, textColor) {
   var f = figma.createFrame();
   f.layoutMode = 'VERTICAL'; f.primaryAxisSizingMode = 'AUTO'; f.counterAxisSizingMode = 'AUTO';
   f.paddingLeft = f.paddingRight = 6 * s; f.paddingTop = f.paddingBottom = 4 * s;
   f.cornerRadius = 4 * s; f.fills = solid(fill);
   var t = figma.createText();
   t.fontName = FONT; t.fontSize = 11 * s; t.characters = text; t.fills = solid(textColor);
-  if (wrapWidth) { t.resize(wrapWidth, t.height); t.textAutoResize = 'HEIGHT'; }
   f.appendChild(t);
   return f;
 }
@@ -113,6 +112,18 @@ function removeCursors() {
   var l = figma.currentPage.findChild(isLayer);
   if (l) l.children.filter(function (n) { return n.name.indexOf('cursor:') === 0; }).forEach(function (n) { n.remove(); });
 }
+
+// Notes stay out of the document. They live in the storage of the plugin on this computer, one list for each page.
+// shortcut: the list is local to one person, move it to pluginData on the page if a team must share it.
+var notes = [], notesReady;
+function notesKey() { return 'notes:' + figma.root.name + ':' + figma.currentPage.id; }
+function showNotes() { figma.ui.postMessage({ type: 'notes', notes: notes }); }
+function saveNotes() { figma.clientStorage.setAsync(notesKey(), notes); showNotes(); }
+function loadNotes() {
+  notesReady = figma.clientStorage.getAsync(notesKey()).then(function (n) { notes = n || []; showNotes(); });
+}
+loadNotes();
+figma.on('currentpagechange', loadNotes);
 
 var DETAIL = ['name', 'type', 'visible', 'opacity', 'x', 'y', 'width', 'height', 'rotation', 'cornerRadius',
   'fills', 'strokes', 'strokeWeight', 'effects', 'layoutMode', 'itemSpacing', 'paddingLeft', 'paddingRight',
@@ -186,25 +197,14 @@ var OPS = {
 
   annotate: async function (c) {
     if (!c.text) throw new Error('annotate needs "text"');
-    var node = await onPage(c.id), b = node.absoluteBoundingBox;
-    await fontReady;
-    var l = layer(), s = scale(), y = b.y;
-    var note = label(c.agent + ' on "' + node.name.slice(0, 40) + '"\n' + c.text, s, { r: 1, g: 0.97, b: 0.8 }, { r: 0.15, g: 0.15, b: 0.15 }, 220 * s);
-    note.name = 'note:' + c.agent + ':' + node.id;
-    note.strokes = solid(agentColor(c.agent)); note.strokeWeight = 1.5 * s;
-    // Notes sit beside the top-level frame, level with their node, so they do not cover the design.
-    var top = node;
-    while (top.parent && top.parent.type !== 'PAGE') top = top.parent;
-    var tb = top.absoluteBoundingBox || b;
-    note.x = tb.x + tb.width + 16;
-    l.children.filter(function (n) { return n.name.indexOf('note:') === 0 && Math.abs(n.x - note.x) < 1; })
-      .sort(function (a, z) { return a.y - z.y; })
-      .forEach(function (n) { if (y < n.y + n.height + 8 * s && y + note.height + 8 * s > n.y) y = n.y + n.height + 8 * s; });
-    note.y = y;
-    l.appendChild(note);
-
-    var out = { note: note.id };
-    if (c.native) { // Dev Mode annotation: "clear" does not remove it, so it is opt-in.
+    var node = await onPage(c.id);
+    await notesReady;
+    var col = agentColor(c.agent);
+    notes.push({ agent: c.agent, id: node.id, layer: node.name, text: String(c.text).slice(0, 500),
+      color: 'rgb(' + [col.r, col.g, col.b].map(function (v) { return Math.round(v * 255); }).join(',') + ')' });
+    saveNotes();
+    var out = { notes: notes.length };
+    if (c.native) { // Dev Mode annotation: it is written into the file and "clear" does not remove it, so it is opt-in.
       try { node.annotations = (node.annotations || []).concat([{ label: c.text }]); out.native = true; }
       catch (e) { out.native = String(e.message || e); }
     }
@@ -212,22 +212,38 @@ var OPS = {
   },
 
   clear: async function (c) {
-    var l = figma.currentPage.findChild(isLayer);
-    if (!l) return { removed: 0 };
-    var gone = c.all ? [l] : l.children.filter(function (n) {
-      return n.name === 'cursor:' + c.agent || n.name.indexOf('note:' + c.agent + ':') === 0;
-    });
-    var count = c.all ? l.children.length : gone.length;
-    gone.forEach(function (n) { n.remove(); });
-    return { removed: count };
+    await notesReady;
+    var before = notes.length;
+    notes = c.all ? [] : notes.filter(function (n) { return n.agent !== c.agent; });
+    saveNotes();
+    var l = figma.currentPage.findChild(isLayer), cursors = 0;
+    if (l && c.all) { cursors = l.children.length; l.remove(); }
+    else if (l) l.children.filter(function (n) { return n.name === 'cursor:' + c.agent; }).forEach(function (n) { cursors++; n.remove(); });
+    return { notes: before - notes.length, cursors: cursors };
   }
 };
 
 // One command at a time: parallel agents must not interleave canvas edits.
 var queue = Promise.resolve();
 figma.ui.onmessage = function (msg) {
-  if (msg.type === 'targets') return figma.ui.postMessage(targets());
+  if (msg.type === 'ready') { // the window asks for the settings from the last run
+    notesReady.then(showNotes);
+    return figma.clientStorage.getAsync('config').then(function (c) { if (c) figma.ui.postMessage({ type: 'config', config: c }); });
+  }
+  if (msg.type === 'targets') {
+    figma.clientStorage.setAsync('config', msg.config);
+    var t = targets();
+    t.config = msg.config;
+    return figma.ui.postMessage(t);
+  }
   if (msg.type === 'sweep') return removeCursors();
+  if (msg.type === 'focus') { // a click on a note in the window
+    return figma.getNodeByIdAsync(msg.id).then(function (n) {
+      if (!n || !n.absoluteBoundingBox) return figma.notify('That layer is no longer on this page.');
+      figma.currentPage.selection = [n];
+      figma.viewport.scrollAndZoomIntoView([n]);
+    });
+  }
   queue = queue.then(function () {
     var c = msg.cmd || {};
     c.agent = String(c.agent || 'agent');
@@ -241,5 +257,5 @@ figma.ui.onmessage = function (msg) {
   });
 };
 
-// Cursors mean "an agent is here now", so they go when the bridge closes. Notes stay.
+// Cursors mean "an agent is here now", so they go when the bridge closes. Notes stay in the window.
 figma.on('close', removeCursors);

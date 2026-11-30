@@ -8,16 +8,39 @@
   #analyze { flex: 1; border-color: transparent; background: var(--figma-color-bg-brand, #0d99ff); color: #fff; }
   button:focus-visible { outline: 2px solid var(--figma-color-border-selected, #0d99ff); outline-offset: 2px; }
   button:disabled { opacity: 0.5; cursor: default; }
+  label { display: block; margin-top: 10px; font-weight: 600; }
+  input, textarea { font: inherit; font-weight: 400; display: block; box-sizing: border-box; width: 100%; margin-top: 4px; padding: 6px 8px;
+    border-radius: 6px; border: 1px solid var(--figma-color-border, #ccc); background: var(--figma-color-bg, #fff); color: inherit; }
+  textarea { height: 62px; resize: none; }
+  input { width: 64px; }
+  input:focus-visible, textarea:focus-visible { outline: 2px solid var(--figma-color-border-selected, #0d99ff); outline-offset: 0; }
   #job { margin-top: 10px; min-height: 30px; line-height: 15px; }
+  h2 { font-size: 12px; margin: 14px 0 0; display: flex; align-items: center; gap: 6px; }
+  h2 span { flex: 1; }
+  h2 button { font-weight: 400; padding: 3px 8px; }
+  #notes { list-style: none; margin: 8px 0 0; padding: 0; height: 232px; overflow-y: auto; }
+  #notes li { margin-bottom: 6px; }
+  #notes button { display: block; width: 100%; text-align: left; font-weight: 400; line-height: 16px; padding: 8px 10px; border-left-width: 3px; }
+  #notes button:hover { background: var(--figma-color-bg-hover, #f3f3f3); }
+  #notes b { display: block; }
+  #notes small { opacity: 0.6; font-size: 11px; }
+  #empty { opacity: 0.6; line-height: 16px; }
   #last { opacity: 0.6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 </style>
 <div role="status"><span id="dot"></span><span id="state">Waiting for relay on :4949…</span></div>
+<label>What are we doing?
+  <textarea id="task" maxlength="1000" placeholder="Leave empty for a general review: spacing, alignment, contrast, text size, wording, consistency."></textarea>
+</label>
+<label>Number of agents
+  <input id="agents" type="number" min="1" max="12" value="8">
+</label>
 <div class="row">
   <button id="analyze">Analyze</button>
-  <button id="clear">Clear notes</button>
 </div>
 <div id="job" role="status">Reviews your selection, or the whole page if nothing is selected.</div>
 <div id="last">Start the relay with: node server.js</div>
+<h2><span id="count">Notes</span><button id="copy">Copy all</button><button id="clear">Clear</button></h2>
+<ul id="notes"><li id="empty">No notes yet. Agents add them here as they work. Select a note to jump to its layer.</li></ul>
 <script>
   const BASE = 'http://localhost:4949';
   const $ = (id) => document.getElementById(id);
@@ -50,16 +73,53 @@
 
   $('analyze').onclick = async () => {
     if (running) return show(await api('/job/stop', { method: 'POST' }));
-    toPlugin({ type: 'targets' }); // the sandbox answers with the layers to review
+    const agents = Math.min(12, Math.max(1, Math.round(+$('agents').value) || 8));
+    $('agents').value = agents;
+    toPlugin({ type: 'targets', config: { agents, task: $('task').value.trim() } }); // the sandbox answers with the layers to review
   };
   $('clear').onclick = () => toPlugin({ id: 'ui', cmd: { op: 'clear', all: true } });
+
+  let notes = [];
+  const emptyNode = $('empty');
+  function showNotes(list) {
+    notes = list;
+    $('count').textContent = notes.length ? 'Notes (' + notes.length + ')' : 'Notes';
+    $('copy').disabled = $('clear').disabled = !notes.length;
+    const ul = $('notes');
+    ul.textContent = '';
+    if (!notes.length) return ul.appendChild(emptyNode);
+    for (const n of notes) { // textContent only: note text comes from agents
+      const li = document.createElement('li'), b = document.createElement('button');
+      const layer = document.createElement('b'), who = document.createElement('small');
+      layer.textContent = n.layer;
+      who.textContent = n.agent;
+      b.append(layer, n.text + ' ', who);
+      b.style.borderLeftColor = n.color;
+      b.title = 'Go to this layer';
+      b.onclick = () => toPlugin({ type: 'focus', id: n.id });
+      li.appendChild(b);
+      ul.appendChild(li);
+    }
+    ul.scrollTop = ul.scrollHeight;
+  }
+
+  $('copy').onclick = () => {
+    // navigator.clipboard is blocked in plugin windows, so copy through a hidden field.
+    const t = document.createElement('textarea');
+    t.value = notes.map((n) => '- **' + n.layer + '**: ' + n.text + ' (' + n.agent + ')').join('\n');
+    document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove();
+    $('copy').textContent = 'Copied';
+    setTimeout(() => ($('copy').textContent = 'Copy all'), 1500);
+  };
 
   onmessage = async (e) => {
     const m = e.data.pluginMessage;
     if (!m || m.id === 'ui') return;
+    if (m.type === 'notes') return showNotes(m.notes);
+    if (m.type === 'config') { $('agents').value = m.config.agents; $('task').value = m.config.task; return; }
     if (m.type === 'targets') {
       if (!m.ids.length) return ($('job').textContent = 'Nothing to analyze on this page.');
-      show(await api('/job', { method: 'POST', body: JSON.stringify({ ids: m.ids }) }));
+      show(await api('/job', { method: 'POST', body: JSON.stringify({ ids: m.ids, agents: m.config.agents, task: m.config.task }) }));
       return watch();
     }
     // Sandbox reply -> relay. PNG bytes go up raw; the relay writes them to disk.
@@ -85,5 +145,6 @@
     }
   })();
 
+  toPlugin({ type: 'ready' });
   watch(); // picks a running analysis back up if the window was reopened
 </script>

@@ -26,7 +26,7 @@ const jobStatus = () => job
   ? { running: !job.stopped && job.done < job.total, done: job.done, total: job.total, agents: job.kids.size, stopped: !!job.stopped, error: job.error }
   : { running: false, done: 0, total: 0, agents: 0 };
 
-function prompt(name, id) {
+function prompt(name, id, task) {
   return `You are design review agent "${name}". You work in a Figma file through Figma Bridge.
 
 ${fs.readFileSync(path.join(__dirname, 'AGENTS.md'), 'utf8')}
@@ -39,7 +39,7 @@ Review the node ${id} and its children. Other agents review the other nodes at t
 2. Call \`export\` one time for ${id}. Read the PNG file to see the design.
 3. Examine the children one at a time. Before you examine a node, move your cursor to it. Give \`text\` a few words about your check.
 4. If you need the properties of a node, call \`node\`.
-5. Put a note on each real problem: spacing, alignment, contrast, text size, wording, consistency.
+5. ${task ? 'Do the task from the user for each node. Put a note on each finding.' : 'Put a note on each real problem: spacing, alignment, contrast, text size, wording, consistency.'}${task ? '\n\n## The task from the user\n\n' + task : ''}
 
 ## Rules for this task
 
@@ -54,13 +54,13 @@ Review the node ${id} and its children. Other agents review the other nodes at t
 Reply with one sentence: your main finding.`;
 }
 
-function startJob(ids) {
+function startJob(ids, agents, task) {
   fs.mkdirSync(OUT, { recursive: true });
   const j = job = { total: ids.length, done: 0, kids: new Set() }, todo = ids.slice();
   const work = (name) => {
     const id = todo.shift();
     if (!id || j.stopped) return;
-    const args = ['-p', prompt(name, id), '--tools', 'Bash,Read', '--allowedTools', `Bash(curl -s localhost:${PORT}/cmd -d:*)`,
+    const args = ['-p', prompt(name, id, task), '--tools', 'Bash,Read', '--allowedTools', `Bash(curl -s localhost:${PORT}/cmd -d:*)`,
       '--setting-sources', 'project', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence'];
     if (process.env.MODEL) args.push('--model', process.env.MODEL);
     const kid = spawn(CLAUDE, args, { cwd: OUT, stdio: ['ignore', 'inherit', 'inherit'] });
@@ -74,7 +74,7 @@ function startJob(ids) {
     kid.on('error', end).on('close', () => end());
     j.kids.add(kid);
   };
-  NAMES.slice(0, Math.min(WORKERS, ids.length)).forEach(work);
+  NAMES.slice(0, Math.min(agents || WORKERS, ids.length)).forEach(work);
 }
 
 async function handler(req, res) {
@@ -119,12 +119,15 @@ async function handler(req, res) {
     return send(res, 200, jobStatus());
   }
   if (url.pathname === '/job' && req.method === 'POST') {
-    // Only node ids cross this boundary. The agent prompt is fixed on this side.
-    let ids;
-    try { ids = JSON.parse(await body(req)).ids; } catch (e) { ids = null; }
+    // The task text goes into the agent prompt as written. That is safe only because an agent
+    // can do two things: send commands to this relay, and read the exports folder.
+    let ids, agents, task;
+    try { ({ ids, agents, task } = JSON.parse(await body(req))); } catch (e) { ids = null; }
+    if (agents !== undefined && !(Number.isInteger(agents) && agents >= 1 && agents <= NAMES.length)) return send(res, 400, { error: 'agents must be a whole number from 1 to ' + NAMES.length });
+    if (task !== undefined && (typeof task !== 'string' || task.length > 1000)) return send(res, 400, { error: 'the task must be text of at most 1000 characters' });
     if (!Array.isArray(ids) || !ids.length || ids.length > MAX_PARTS || !ids.every((i) => /^[\w:;]{1,80}$/.test(i))) return send(res, 400, { error: 'ids must be 1 to ' + MAX_PARTS + ' node ids' });
     if (jobStatus().running) return send(res, 409, { error: 'An analysis is already running.' });
-    startJob(ids);
+    startJob(ids, agents, (task || '').trim());
     return send(res, 200, jobStatus());
   }
 

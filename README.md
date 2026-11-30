@@ -4,7 +4,7 @@
 
 # Figma Bridge
 
-A Figma plugin that lets AI agents work inside your open Figma file. Each agent gets a named cursor on the canvas, so you watch it move from node to node and leave notes as it goes.
+A Figma plugin that lets AI agents work inside your open Figma file. Each agent gets a named cursor on the canvas, so you watch it move from node to node. What it finds lands in a notes list in the plugin window, never on your design.
 
 Run one agent or ten. Each one picks a name, and the name sets its cursor colour.
 
@@ -49,11 +49,15 @@ You get back the layers on the open page.
 
 ## Analyze
 
-Click **Analyze** in the plugin window. The bridge splits your selection into parts — or the whole page, if nothing is selected — and sends a pool of Claude agents at them, one part each. You watch the cursors work through the layers. Each agent leaves a note beside the frame for every real problem it finds: spacing, alignment, contrast, text size, wording, consistency.
+Click **Analyze** in the plugin window. The bridge splits your selection into parts — or the whole page, if nothing is selected — and sends a pool of Claude agents at them, one part each. You watch the cursors work through the layers. Every real problem an agent finds becomes a note in the plugin window: spacing, alignment, contrast, text size, wording, consistency.
 
+- **Select a note** to jump to its layer in Figma.
+- **Copy all** puts the notes on your clipboard as a list, ready to paste into Slack, Linear, or a doc.
 - **Stop** ends the run. Notes already written stay.
-- **Clear notes** removes every cursor and note on the page.
-- Agents run 8 at a time, over at most 24 parts. Change the pool with `AGENTS=12 node server.js`.
+- **Clear** empties the list and removes any cursors.
+- **What are we doing?** — tell the agents what to look for, in your own words. Leave it empty for a general review.
+- **Number of agents** — how many work at once, 1 to 12. A run covers at most 24 parts.
+- The plugin remembers both for next time.
 - Pick the model with `MODEL=haiku node server.js`. Without it, agents use your Claude Code default.
 
 Each agent is a full Claude Code run, so a big page uses real tokens. Start with a selection.
@@ -80,7 +84,7 @@ Every command is one JSON object sent to `localhost:4949/cmd`.
 | `node` | Returns one layer in full: fills, layout, text, font |
 | `export` | Saves a PNG of a layer and returns the file path, so the agent can look at it |
 | `cursor` | Moves the agent's cursor to a layer, with a short line about what it is doing |
-| `annotate` | Puts a note next to a layer |
+| `annotate` | Adds a note about a layer to the list in the plugin window |
 | `clear` | Removes the agent's cursor and notes. `"all": true` removes everyone's |
 
 ```sh
@@ -105,8 +109,8 @@ A Figma plugin can change the file but cannot open a network port. So the plugin
 
 ## Good to know
 
-- **Cursors and notes are real layers.** They live in one locked layer named `Figma Bridge (agents)`. Anyone else in the file sees them, and they show up in undo history. Run `clear` with `"all": true` when you are done.
-- **Cursors leave when the plugin closes. Notes stay** until you clear them.
+- **Notes never touch the file.** They are saved on your computer, one list per page, and are still there when you reopen the plugin. Other people in the file do not see them — use **Copy all** to share.
+- **Cursors are real layers.** They live in one locked layer named `Figma Bridge (agents)`, so anyone else in the file sees them while agents work. They are removed when a run ends or the plugin closes.
 - **Agents see the open page only.** Switch pages in Figma to move them.
 - **Plugins cannot create real multiplayer cursors.** These are drawn ones: an arrow, a name tag, and an outline around the layer.
 
@@ -114,7 +118,7 @@ A Figma plugin can change the file but cannot open a network port. So the plugin
 
 - The relay listens on your own machine only (`127.0.0.1`), never the network.
 - It refuses commands that come from a web page, so a site you visit cannot drive your file.
-- Analyze agents can do two things only: send commands to the relay, and read the PNG exports folder. Text inside a design cannot talk them into more.
+- Analyze agents can do two things only: send commands to the relay, and read the PNG exports folder. Nothing in a design or in the task box can talk them into more.
 - There is no password between the plugin and the relay. Fine on your own laptop. Do not run it on a shared machine.
 
 ## If something is off
