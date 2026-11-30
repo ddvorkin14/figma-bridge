@@ -22,6 +22,8 @@ The bridge splits the design into parts and gives each part to an agent. Every a
 
 Agents hold a high bar. A note has to change what gets built, or prevent rework, a bug, or an accessibility failure. They check the design system first — a hand-drawn button where a Rosetta Button fits is the most valuable note there is. No notes about taste. Three notes per part at most, and zero is a fine result.
 
+Every run has a finish line. The window counts down, and when the time is up the agents stop. Whatever they found by then is already in the list.
+
 ### 3. Read the notes
 
 Notes land in a list in the plugin window, never on your design. Select a note to jump to its layer. **Copy all** puts the list on your clipboard for Slack, Linear, or a doc.
@@ -79,6 +81,7 @@ Open a design file, then **Plugins → Development → Figma Bridge**. A green d
 |---|---|---|
 | Plugin window | **What are we doing?** | The task for the agents, in your words. Empty means a general review |
 | Plugin window | **Agents** | How many work at once, 1 to 12. A run covers at most 24 parts |
+| Plugin window | **Minutes** | The finish line, 1 to 15. Default 3. When time is up the run stops and keeps what it found |
 | Relay | `MODEL=haiku node server.js` | The model agents use. Default is your Claude Code default |
 | Relay | `DESIGN_SYSTEM=Carbon node server.js` | The design system agents check against. Default is Rosetta |
 

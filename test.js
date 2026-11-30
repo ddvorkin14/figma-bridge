@@ -55,6 +55,13 @@ const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
     assert.ok(prompts.includes('The engineers build with Rosetta'), 'review agents check the design system first');
 
+    for (let i = 0; i < 30 && (await (await fetch(BASE + '/job')).json()).running; i++) await sleep(100);
+    assert.equal((await job(['1:2'], { minutes: 60 })).status, 400, 'time limit is capped');
+    assert.equal((await job(['1:2', '1:3', '1:4', '1:5'], { agents: 1, minutes: 0.01 })).status, 200);
+    await sleep(1200);
+    st = await (await fetch(BASE + '/job')).json();
+    assert.ok(st.timedOut && !st.running && st.agents === 0 && st.done < st.total, 'the run ends at the time limit and reports only finished parts');
+
     console.log('ok');
   } finally {
     server.kill();

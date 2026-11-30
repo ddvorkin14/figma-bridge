@@ -23,8 +23,16 @@ function flush() {
 // ---- Analyze: a pool of headless Claude agents, one part of the design each ----
 let job = null;
 const jobStatus = () => job
-  ? { running: !job.stopped && job.done < job.total, done: job.done, total: job.total, agents: job.kids.size, stopped: !!job.stopped, error: job.error }
+  ? { running: !job.stopped && job.done < job.total, done: job.done, total: job.total, agents: job.kids.size,
+      stopped: !!job.stopped, timedOut: !!job.timedOut, left: Math.max(0, Math.round((job.deadline - Date.now()) / 1000)), error: job.error }
   : { running: false, done: 0, total: 0, agents: 0 };
+
+function stopJob(timedOut) {
+  if (!job || job.stopped) return;
+  job.stopped = true; job.timedOut = !!timedOut;
+  clearTimeout(job.timer);
+  job.kids.forEach((k) => k.kill());
+}
 
 const DESIGN_SYSTEM = process.env.DESIGN_SYSTEM || 'Rosetta';
 
@@ -32,7 +40,7 @@ const REVIEW_TASK = (id, task) => `Review the node ${id} and its children. Other
 
 1. Call \`tree\` with the id ${id}.
 2. Call \`export\` one time for ${id}. Read the PNG file to see the design.
-3. Examine the children one at a time. Before you examine a node, move your cursor to it. Give \`text\` a few words about your check.
+3. Find the 2 or 3 parts that most need a check. Before you examine a part, move your cursor to it. Give \`text\` a few words about your check.
 4. If you need the properties of a node, call \`node\`.
 5. ${task ? 'Do the task from the user. Write a note only for a finding that passes the test below.' : 'Write a note only for a problem that passes the test below.'}
 
@@ -73,6 +81,9 @@ ${steps}${mode === 'fix' && task ? '\n\n## More from the user\n\n' + task : ''}
 - Use "agent":"${name}" in each command.
 - Send each command in this form: curl -s localhost:${PORT}/cmd -d '<json>'
 - Send one command in each Bash call. Do not use pipes.
+- Work fast. The run has a time limit. Send a maximum of 12 commands.
+- Write each note or fix as soon as you are sure of it. Do not keep findings for the end.
+- Do not examine each leaf node. Examine the parts that the PNG shows a possible problem in.
 - Do not use the ' character in a note.
 - Use \`fix\` only if your task tells you to fix.
 - Do not use \`clear\`, \`follow\`, or \`native\`.
@@ -81,9 +92,11 @@ ${steps}${mode === 'fix' && task ? '\n\n## More from the user\n\n' + task : ''}
 Reply with one sentence: your main finding.`;
 }
 
-function startJob(ids, agents, task, mode) {
+function startJob(ids, agents, task, mode, minutes) {
   fs.mkdirSync(OUT, { recursive: true });
-  const j = job = { total: ids.length, done: 0, kids: new Set() }, todo = ids.slice();
+  const j = job = { total: ids.length, done: 0, kids: new Set(), deadline: Date.now() + minutes * 60000 }, todo = ids.slice();
+  // The finish line: when the time is up, the run ends. Notes and fixes written so far stay.
+  j.timer = setTimeout(() => { if (job === j) stopJob(true); }, minutes * 60000);
   const work = (name) => {
     const id = todo.shift();
     if (!id || j.stopped) return;
@@ -94,7 +107,9 @@ function startJob(ids, agents, task, mode) {
     let ended = false;
     const end = (err) => { // "error" (claude not found) and "close" can both fire
       if (ended) return; ended = true;
-      j.kids.delete(kid); j.done++;
+      j.kids.delete(kid);
+      if (!j.stopped) j.done++; // a part that was cut off is not a finished part
+      if (j.done === j.total) clearTimeout(j.timer);
       if (err) j.error = 'Could not start the claude CLI: ' + err.message;
       work(name);
     };
@@ -142,20 +157,21 @@ async function handler(req, res) {
 
   if (url.pathname === '/job' && req.method === 'GET') return send(res, 200, jobStatus());
   if (url.pathname === '/job/stop' && req.method === 'POST') {
-    if (job) { job.stopped = true; job.kids.forEach((k) => k.kill()); }
+    stopJob();
     return send(res, 200, jobStatus());
   }
   if (url.pathname === '/job' && req.method === 'POST') {
     // The task text goes into the agent prompt as written. That is safe only because an agent
     // can do two things: send commands to this relay, and read the exports folder.
-    let ids, agents, task, mode;
-    try { ({ ids, agents, task, mode } = JSON.parse(await body(req))); } catch (e) { ids = null; }
+    let ids, agents, task, mode, minutes;
+    try { ({ ids, agents, task, mode, minutes = 3 } = JSON.parse(await body(req))); } catch (e) { ids = null; }
     if (agents !== undefined && !(Number.isInteger(agents) && agents >= 1 && agents <= NAMES.length)) return send(res, 400, { error: 'agents must be a whole number from 1 to ' + NAMES.length });
+    if (!(typeof minutes === 'number' && minutes > 0 && minutes <= 15)) return send(res, 400, { error: 'minutes must be a number up to 15' });
     if (mode !== undefined && mode !== 'review' && mode !== 'fix') return send(res, 400, { error: 'mode must be review or fix' });
     if (task !== undefined && (typeof task !== 'string' || task.length > 1000)) return send(res, 400, { error: 'the task must be text of at most 1000 characters' });
     if (!Array.isArray(ids) || !ids.length || ids.length > MAX_PARTS || !ids.every((i) => /^[\w:;]{1,80}$/.test(i))) return send(res, 400, { error: 'ids must be 1 to ' + MAX_PARTS + ' node ids' });
     if (jobStatus().running) return send(res, 409, { error: 'An analysis is already running.' });
-    startJob(ids, agents, (task || '').trim(), mode);
+    startJob(ids, agents, (task || '').trim(), mode, minutes);
     return send(res, 200, jobStatus());
   }
 

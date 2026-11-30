@@ -42,6 +42,7 @@
 </label>
 <div class="run">
   <label>Agents <input id="agents" type="number" min="1" max="12" value="8"></label>
+  <label>Minutes <input id="minutes" type="number" min="1" max="15" value="3" title="The run stops when the time is up. Notes written so far stay."></label>
   <button id="analyze" class="primary">Analyze</button>
 </div>
 <div id="job" role="status">Reviews your selection, or the whole page if nothing is selected.</div>
@@ -91,7 +92,9 @@
   function config() {
     const agents = Math.min(12, Math.max(1, Math.round(+$('agents').value) || 8));
     $('agents').value = agents;
-    return { agents, task: $('task').value.trim() };
+    const minutes = Math.min(15, Math.max(1, Math.round(+$('minutes').value) || 3));
+    $('minutes').value = minutes;
+    return { agents, minutes, task: $('task').value.trim() };
   }
 
   function show(j) {
@@ -100,8 +103,8 @@
     $('analyze').textContent = running ? 'Stop' : 'Analyze';
     $('fix').disabled = running || !notes.length;
     if (j.error) $('job').textContent = j.error;
-    else if (running) $('job').textContent = j.agents + ' agents working. ' + j.done + ' of ' + j.total + ' parts done.';
-    else if (j.total) $('job').textContent = (j.stopped ? 'Stopped. ' : 'Done. ') + j.done + ' of ' + j.total + ' parts finished.';
+    else if (running) $('job').textContent = j.agents + ' agents working. ' + j.done + ' of ' + j.total + ' parts done. ' + Math.floor(j.left / 60) + ':' + ('0' + (j.left % 60)).slice(-2) + ' left.';
+    else if (j.total) $('job').textContent = (j.timedOut ? 'Time is up. ' : j.stopped ? 'Stopped. ' : 'Done. ') + j.done + ' of ' + j.total + ' parts finished.';
   }
 
   function watch() {
@@ -177,7 +180,7 @@
     const m = e.data.pluginMessage;
     if (!m || m.id === 'ui') return;
     if (m.type === 'notes') return render(m);
-    if (m.type === 'config') { $('agents').value = m.config.agents; $('task').value = m.config.task; return; }
+    if (m.type === 'config') { $('agents').value = m.config.agents; $('minutes').value = m.config.minutes || 3; $('task').value = m.config.task; return; }
     if (m.type === 'targets') {
       if (!m.ids.length) return ($('job').textContent = 'Nothing to analyze on this page.');
       return start({ ids: m.ids, ...m.config });
